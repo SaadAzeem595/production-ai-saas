@@ -1,14 +1,16 @@
 # AI Saad Nutrition Coach Dependencies
 crewai>=0.75.0
 crewai-tools>=0.17.0
-gradio>=5.0.0
+gradio==6.33.1
+fastapi==0.168.1
 python-dotenv>=1.0.1
 pyyaml>=6.0.0
 requests>=2.32.0
 pillow>=10.0.0
 pydantic>=2.0.0
 langchain>=0.3.0
-stripe>=8.0.0
+stripe==17.1.0
+PyJWT[crypto]==2.15.1
 litellm>=1.91.4
 google-genai>=1.0.0
 uvicorn>=0.20.0

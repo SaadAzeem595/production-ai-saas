@@ -1,5 +1,6 @@
 import os
 import json
+from html import escape
 
 UI_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -25,7 +26,7 @@ def get_head(clerk_publishable_key, is_clerk_configured):
         return read_ui_file("head_warning.html")
     else:
         head_auth = read_ui_file("head_auth.html")
-        return head_auth.replace("%CLERK_PUBLISHABLE_KEY%", clerk_publishable_key)
+        return head_auth.replace("%CLERK_PUBLISHABLE_KEY%", escape(clerk_publishable_key))
 
 def get_header_html():
     """
@@ -45,12 +46,8 @@ def get_payment_html():
     """
     return read_ui_file("payment.html")
 
-def get_success_html(credits_to_add):
-    """
-    Loads and returns the formatted payment-success HTML page layout.
-    """
-    success_html = read_ui_file("success.html")
-    return success_html.replace("{credits_to_add}", str(credits_to_add))
+def html_text(value):
+    return escape(str(value))
 
 
 def format_recipe_output(final_output):
@@ -95,15 +92,15 @@ def format_recipe_output(final_output):
         for idx, recipe in enumerate(recipes, 1):
             title = recipe.get('title', f'Recipe #{idx}')
             calories = recipe.get('calorie_estimate', 'N/A')
-            instructions = str(recipe.get('instructions', '')).replace('\n', '<br>')
+            instructions = html_text(recipe.get('instructions', '')).replace('\n', '<br>')
             ingredients = recipe.get('ingredients', [])
             if isinstance(ingredients, str):
                 ingredients = [i.strip() for i in ingredients.split(",") if i.strip()]
             
             output += f"<div class='recipe-card'>\n"
             output += f"  <div class='recipe-header'>\n"
-            output += f"    <h3 class='recipe-name'>{idx}. {title}</h3>\n"
-            output += f"    <span class='calorie-badge'>🔥 {calories} kcal</span>\n"
+            output += f"    <h3 class='recipe-name'>{idx}. {html_text(title)}</h3>\n"
+            output += f"    <span class='calorie-badge'>🔥 {html_text(calories)} kcal</span>\n"
             output += f"  </div>\n"
             
             output += f"  <div class='recipe-body'>\n"
@@ -111,7 +108,7 @@ def format_recipe_output(final_output):
             output += f"      <strong>🛒 Ingredients:</strong>\n"
             output += f"      <div class='ingredient-chips'>\n"
             for ing in ingredients:
-                output += f"        <span class='chip'>{ing}</span>\n"
+                output += f"        <span class='chip'>{html_text(ing)}</span>\n"
             output += f"      </div>\n"
             output += f"    </div>\n"
             
@@ -122,9 +119,9 @@ def format_recipe_output(final_output):
             output += f"  </div>\n"
             output += f"</div>\n<br>\n"
     elif isinstance(final_output, dict) and final_output.get("message"):
-        output += f"<div class='empty-state'>⚠️ {final_output['message']}</div>"
+        output += f"<div class='empty-state'>⚠️ {html_text(final_output['message'])}</div>"
     elif raw_text_fallback and not any(bad in raw_text_fallback.lower() for bad in ["not a food", "empty refrigerator", "no food", "feel free to share", "no ingredients"]):
-        formatted_raw = raw_text_fallback.replace("\n", "<br>")
+        formatted_raw = html_text(raw_text_fallback).replace("\n", "<br>")
         output += f"<div class='recipe-card'>\n"
         output += f"  <div class='recipe-header'><h3 class='recipe-name'>🍽️ Chef's Recommendations</h3></div>\n"
         output += f"  <div class='recipe-body'><p class='instructions-text'>{formatted_raw}</p></div>\n"
@@ -150,7 +147,7 @@ def format_analysis_output(final_output):
             pass
 
     if not isinstance(final_output, dict):
-        return f"<div class='empty-state'>{str(final_output)}</div>"
+        return f"<div class='empty-state'>{html_text(str(final_output))}</div>"
 
     dish = final_output.get('dish') or 'Analyzed Meal'
     portion = final_output.get('portion_size') or 'Standard Portion'
@@ -164,15 +161,15 @@ def format_analysis_output(final_output):
         eval_msg = final_output.get('health_evaluation') or "No food or meal was detected in the uploaded image. The refrigerator appears to be empty."
         output += f"<div class='empty-state' style='padding: 24px; text-align: center;'>\n"
         output += f"  <h3 style='margin-bottom: 8px; color: #f59e0b;'>⚠️ No Food Detected</h3>\n"
-        output += f"  <p style='color: var(--text-secondary, #94a3b8); margin: 0;'>{eval_msg}</p>\n"
+        output += f"  <p style='color: var(--text-secondary, #94a3b8); margin: 0;'>{html_text(eval_msg)}</p>\n"
         output += f"</div>\n"
         output += "</div>"
         return output
 
     output += f"<div class='summary-banner'>\n"
-    output += f"  <div class='summary-item'><span class='summary-label'>🍱 Identified Dish</span><span class='summary-val'>{dish}</span></div>\n"
-    output += f"  <div class='summary-item'><span class='summary-label'>📏 Portion Size</span><span class='summary-val'>{portion}</span></div>\n"
-    output += f"  <div class='summary-item'><span class='summary-label'>⚡ Total Energy</span><span class='summary-val highlight'>{est_cal} kcal</span></div>\n"
+    output += f"  <div class='summary-item'><span class='summary-label'>🍱 Identified Dish</span><span class='summary-val'>{html_text(dish)}</span></div>\n"
+    output += f"  <div class='summary-item'><span class='summary-label'>📏 Portion Size</span><span class='summary-val'>{html_text(portion)}</span></div>\n"
+    output += f"  <div class='summary-item'><span class='summary-label'>⚡ Total Energy</span><span class='summary-val highlight'>{html_text(est_cal)} kcal</span></div>\n"
     output += f"</div>\n\n"
 
     nutrients = final_output.get('nutrients', {})
@@ -187,9 +184,9 @@ def format_analysis_output(final_output):
         vitamins = minerals = []
     
     output += "<div class='macro-grid'>\n"
-    output += f"  <div class='macro-card protein'><span class='macro-name'>💪 Protein</span><span class='macro-value'>{protein}</span></div>\n"
-    output += f"  <div class='macro-card carbs'><span class='macro-name'>🍞 Carbs</span><span class='macro-value'>{carbs}</span></div>\n"
-    output += f"  <div class='macro-card fats'><span class='macro-name'>🥑 Fats</span><span class='macro-value'>{fats}</span></div>\n"
+    output += f"  <div class='macro-card protein'><span class='macro-name'>💪 Protein</span><span class='macro-value'>{html_text(protein)}</span></div>\n"
+    output += f"  <div class='macro-card carbs'><span class='macro-name'>🍞 Carbs</span><span class='macro-value'>{html_text(carbs)}</span></div>\n"
+    output += f"  <div class='macro-card fats'><span class='macro-name'>🥑 Fats</span><span class='macro-value'>{html_text(fats)}</span></div>\n"
     output += "</div>\n\n"
 
     if vitamins or minerals:
@@ -202,7 +199,7 @@ def format_analysis_output(final_output):
             for v in vitamins:
                 name = v.get('name', 'N/A') if isinstance(v, dict) else str(v)
                 dv = v.get('percentage_dv', 'N/A') if isinstance(v, dict) else ''
-                output += f"      <tr><td>{name}</td><td>{dv}</td></tr>\n"
+                output += f"      <tr><td>{html_text(name)}</td><td>{html_text(dv)}</td></tr>\n"
             output += "    </tbody></table>\n"
             output += "  </div>\n"
             
@@ -214,7 +211,7 @@ def format_analysis_output(final_output):
             for m in minerals:
                 name = m.get('name', 'N/A') if isinstance(m, dict) else str(m)
                 amount = m.get('amount', 'N/A') if isinstance(m, dict) else ''
-                output += f"      <tr><td>{name}</td><td>{amount}</td></tr>\n"
+                output += f"      <tr><td>{html_text(name)}</td><td>{html_text(amount)}</td></tr>\n"
             output += "    </tbody></table>\n"
             output += "  </div>\n"
         output += "</div>\n\n"
@@ -222,7 +219,7 @@ def format_analysis_output(final_output):
     if health_eval := final_output.get('health_evaluation'):
         output += "<div class='health-eval-card'>\n"
         output += "  <h4>💚 Health & Nutritional Evaluation</h4>\n"
-        output += f"  <p>{health_eval}</p>\n"
+        output += f"  <p>{html_text(health_eval)}</p>\n"
         output += "</div>\n"
 
     output += "</div>"

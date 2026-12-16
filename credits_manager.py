@@ -1,89 +1,93 @@
-import os
-import json
-import threading
+"""Single-process JSON credit store for the legacy bridge."""
 
-DB_FILE = "user_credits.json"
-db_lock = threading.Lock()
+import json
+import os
+import tempfile
+from pathlib import Path
+from threading import Lock
+
+DB_FILE = os.getenv("CREDIT_STATE_FILE") or "user_credits.json"
+db_lock = Lock()
+
 
 def _load_db():
-    with db_lock:
-        if not os.path.exists(DB_FILE):
-            return {"users": {}, "processed_sessions": []}
-        try:
-            with open(DB_FILE, "r") as f:
-                data = json.load(f)
-                if "users" not in data:
-                    data = {"users": data, "processed_sessions": []}
-                return data
-        except Exception:
-            return {"users": {}, "processed_sessions": []}
+    try:
+        with open(DB_FILE, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except FileNotFoundError:
+        return {"users": {}, "processed_sessions": []}
+    if not isinstance(data, dict):
+        raise ValueError("Invalid credit state")
+    if "users" not in data:
+        data = {"users": data, "processed_sessions": []}
+    if not isinstance(data["users"], dict) or not isinstance(data.get("processed_sessions", []), list):
+        raise ValueError("Invalid credit state")
+    return data
+
 
 def _save_db(data):
-    with db_lock:
+    target = Path(DB_FILE).absolute()
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=target.parent, prefix=".credits-", delete=False
+    ) as stream:
+        temporary = Path(stream.name)
         try:
-            with open(DB_FILE, "w") as f:
-                json.dump(data, f, indent=4)
-        except Exception as e:
-            print(f"Error saving credits DB: {e}")
+            json.dump(data, stream, indent=4)
+            stream.close()
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
 
-def get_user_credits(user_id: str) -> int:
-    """
-    Get the credit balance for a user. Initialised to 1 if user is new.
-    """
-    if not user_id:
+
+def _balance(users, user_id):
+    record = users.get(user_id)
+    if record is None:
         return 0
-    data = _load_db()
-    users = data.get("users", {})
-    if user_id not in users:
-        # Initialize new user with 1 free credit
-        users[user_id] = {"credits": 1, "email": ""}
-        data["users"] = users
+    amount = record["credits"]
+    if type(amount) is not int or amount < 0:
+        raise ValueError("Invalid credit balance")
+    return amount
+
+
+def get_user_credits(user_id):
+    with db_lock:
+        return _balance(_load_db()["users"], user_id)
+
+
+def initialize_credits(user_id):
+    with db_lock:
+        data = _load_db()
+        users = data["users"]
+        if user_id not in users:
+            users[user_id] = {"credits": 1, "email": ""}
+            _save_db(data)
+        return _balance(users, user_id)
+
+
+def deduct_credit(user_id):
+    with db_lock:
+        data = _load_db()
+        users = data["users"]
+        if user_id not in users:
+            users[user_id] = {"credits": 1, "email": ""}
+        amount = _balance(users, user_id)
+        if amount == 0:
+            return False
+        users[user_id]["credits"] = amount - 1
         _save_db(data)
-        return 1
-    return users[user_id].get("credits", 0)
+        return True
 
-def deduct_credit(user_id: str) -> bool:
-    """
-    Deduct 1 credit from the user's balance. Returns True if successful, False if out of credits.
-    """
-    if not user_id:
-        return False
-    data = _load_db()
-    users = data.get("users", {})
-    if user_id not in users:
-        users[user_id] = {"credits": 1, "email": ""}
-    
-    current_credits = users[user_id].get("credits", 0)
-    if current_credits <= 0:
-        return False
-        
-    users[user_id]["credits"] = current_credits - 1
-    data["users"] = users
-    _save_db(data)
-    return True
 
-def add_credits_for_session(user_id: str, session_id: str, count: int, email: str = None) -> bool:
-    """
-    Add credits to a user after a successful Stripe payment.
-    Ensures session_id is only processed once (idempotent).
-    Returns True if credits were added, False if the session was already processed.
-    """
-    if not user_id or not session_id:
-        return False
-    
-    data = _load_db()
-    processed = data.setdefault("processed_sessions", [])
-    if session_id in processed:
-        return False  # Already credited!
-        
-    users = data.setdefault("users", {})
-    if user_id not in users:
-        users[user_id] = {"credits": 1, "email": email or ""}
-        
-    users[user_id]["credits"] = users[user_id].get("credits", 0) + count
-    if email:
-        users[user_id]["email"] = email
-        
-    processed.append(session_id)
-    _save_db(data)
-    return True
+def add_credits_for_session(user_id, session_id, count):
+    with db_lock:
+        data = _load_db()
+        processed = data.setdefault("processed_sessions", [])
+        if session_id in processed:
+            return False
+        users = data["users"]
+        if user_id not in users:
+            users[user_id] = {"credits": 1, "email": ""}
+        users[user_id]["credits"] = _balance(users, user_id) + count
+        processed.append(session_id)
+        _save_db(data)
+        return True

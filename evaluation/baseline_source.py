@@ -4,6 +4,7 @@ import importlib
 import io
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -33,10 +34,18 @@ class UnexpectedNetwork(AssertionError):
 
 
 @contextmanager
-def offline_source(directory):
-    """Run inside a disposable source export with controlled environment and egress."""
+def offline_source(directory, *, current=False):
+    """Run inside a disposable source copy with controlled environment and egress."""
     directory = Path(directory).resolve()
-    export_source(directory)
+    if current:
+        for name in (*SOURCE_PATHS, "api_security.py", "checkout.py", "server_auth.py"):
+            source = ROOT / name
+            if source.is_dir():
+                shutil.copytree(source, directory / name, ignore=shutil.ignore_patterns("__pycache__"))
+            else:
+                shutil.copyfile(source, directory / name)
+    else:
+        export_source(directory)
     profile = directory / "profile"
     profile.mkdir()
     env = {key: value for key, value in os.environ.items() if key.upper() in HOST_ENV}
@@ -65,7 +74,7 @@ def offline_source(directory):
 
     def deny(*args, **kwargs):
         blocked.append(True)
-        raise UnexpectedNetwork("Unexpected socket or DNS operation in offline V1")
+        raise UnexpectedNetwork("Unexpected socket or DNS operation in offline application tests")
 
     # Windows asyncio may use a loopback socket pair for its wakeup pipe.
     original_connect = socket.socket.connect
@@ -87,6 +96,8 @@ def offline_source(directory):
     original_path = sys.path[:]
     original_directory = Path.cwd()
     prefixes = ("app", "credits_manager", "src", "ui")
+    if current:
+        prefixes += ("api_security", "checkout", "server_auth")
     old_modules = {
         name: module for name, module in sys.modules.copy().items()
         if name.split(".")[0] in prefixes

@@ -49,7 +49,7 @@ def validate_and_preprocess_image(image_input_str: str, max_dim: int = 1024, qua
         except Exception as e:
             raise ValueError(f"Failed to decode base64 image data URI: {str(e)}")
     elif image_path_clean.startswith("http://") or image_path_clean.startswith("https://"):
-        logging.info(f"Downloading image from URL: {image_path_clean[:60]}...")
+        logging.info("Downloading image.")
         try:
             res = requests.get(image_path_clean, timeout=15)
             res.raise_for_status()
@@ -119,7 +119,7 @@ def validate_and_preprocess_image(image_input_str: str, max_dim: int = 1024, qua
     except Exception as e:
         if "cannot identify image file" in str(e).lower():
             raise ValueError(f"Invalid or corrupted image file. Could not parse image format: {str(e)}")
-        logging.warning(f"Image preprocessing warning: {e}. Falling back to raw base64 encoding.")
+        logging.warning("Image preprocessing failed. Falling back to raw base64 encoding.")
         return base64.b64encode(raw_data).decode("utf-8")
 
 
@@ -370,9 +370,9 @@ def call_llm_vision(prompt_text: str, encoded_image_base64: str) -> str:
                 duration = time.time() - start_t
                 err_str = str(e)
                 if "403" in err_str or "not available in your region" in err_str.lower() or "openrouterexception" in err_str.lower():
-                    logging.warning(f"OpenRouter 403 Region Restriction on model '{model_id}' after {duration:.2f}s: {e}. Falling back to alternate open-access vision model...")
+                    logging.warning("OpenRouter vision request was restricted. Trying the next model.")
                 else:
-                    logging.warning(f"OpenRouter vision model '{model_id}' failed after {duration:.2f}s: {type(e).__name__} - {err_str}")
+                    logging.warning("OpenRouter vision request failed. Trying the next model.")
                 last_exception = e
 
         err_msg = str(last_exception) if last_exception else "All candidate vision models failed."
@@ -505,7 +505,7 @@ def call_llm_text(prompt_text: str) -> str:
                     return content
             except Exception as e:
                 duration = time.time() - start_t
-                logging.warning(f"OpenRouter text model '{model_id}' failed after {duration:.2f}s: {type(e).__name__} - {str(e)}")
+                logging.warning("OpenRouter text request failed. Trying the next model.")
                 last_exception = e
                 
         err_msg = str(last_exception) if last_exception else "All candidate text models failed."

@@ -1,0 +1,198 @@
+from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+from threading import Barrier
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+ORIGIN = "https://app.example.test"
+
+
+def image_payload(workflow="recipe", color="red"):
+    image = BytesIO()
+    Image.new("RGB", (24, 24), color).save(image, format="PNG")
+    return {
+        "image": b64encode(image.getvalue()).decode("ascii"),
+        "workflow": workflow,
+        "dietary_restrictions": "vegan",
+    }
+
+
+def test_public_shell_and_script(http):
+    document = http.get("/")
+    assert document.status_code == 200
+    assert "AI Saad" in document.text
+    assert http.get("/config").status_code == 200
+    assert http.get("/examples/food-1.jpg").headers["content-type"] == "image/jpeg"
+    assert http.get("/examples/other.jpg").status_code == 404
+    browser = http.get("/ui/secure_browser.js").text
+    assert 'credentials: "same-origin"' in browser
+    assert "mountSignIn" in browser and "mountUserButton" in browser
+    assert "clerk-user-id-field" not in document.text
+    assert "localStorage" not in browser and "sessionStorage" not in browser
+
+
+@pytest.mark.parametrize(("method", "path"), [
+    ("POST", "/gradio_api/run/analyze_food"),
+    ("POST", "/gradio_api/call/analyze_food"),
+    ("POST", "/gradio_api/queue/join"),
+    ("POST", "/gradio_api/upload"),
+    ("GET", "/gradio_api/queue/data"),
+    ("GET", "/gradio_api/call/analyze_food/example-event"),
+    ("GET", "/gradio_api/file=internal-placeholder.txt"),
+    ("GET", "/gradio_api/stream/example-session"),
+])
+def test_disabled_gradio_private_routes(http, signed_in, method, path):
+    assert signed_in.request(method, path).status_code == 404
+    signed_in.cookies.clear()
+    assert http.request(method, path).status_code == 404
+
+
+def test_analysis_denial_runs_no_business_logic(http, application, token):
+    _, credits = application
+    assert http.post("/api/analyze", json=image_payload(), headers={"Origin": ORIGIN}).status_code == 401
+    http.cookies.set("__session", token())
+    assert http.post("/api/analyze", json=image_payload()).status_code == 403
+    payload = image_payload()
+    assert http.post(
+        "/api/analyze", json={**payload, "clerk_user_id": "user_b"}, headers={"Origin": ORIGIN},
+    ).status_code == 400
+    assert http.post(
+        "/api/analyze", json={**payload, "image": "invalid-image"}, headers={"Origin": ORIGIN},
+    ).status_code == 422
+    assert http.post("/api/analyze", json={**payload, "workflow": []}, headers={"Origin": ORIGIN}).status_code == 400
+    assert not credits.exists()
+
+
+@pytest.mark.parametrize("workflow", ["analysis", "recipe"])
+def test_authorized_workflow_spends_only_own_credit(signed_in, application, token, workflow, monkeypatch):
+    app, _ = application
+    paths = []
+
+    class FakeCrew:
+        def __init__(self, image_data, **kwargs):
+            paths.append(Path(image_data))
+            assert paths[-1].is_file()
+
+        def crew(self):
+            return self
+
+        def kickoff(self, inputs):
+            assert inputs["workflow_type"] == workflow
+            assert inputs["dietary_restrictions"] == "vegan"
+            assert Path(inputs["uploaded_image"]) == paths[-1]
+            hostile = "<img src=x onerror=alert(1)>"
+            if workflow == "recipe":
+                return {"recipes": [{"title": hostile, "instructions": hostile, "ingredients": ["apple"]}]}
+            return {"dish": hostile, "health_evaluation": hostile, "nutrients": {"protein": "8 g"}}
+
+    monkeypatch.setitem(app.state._state, "workflow_classes", {workflow: FakeCrew})
+    response = signed_in.post("/api/analyze", json=image_payload(workflow))
+    assert response.status_code == 200, response.text
+    assert "<img src=x" not in response.json()["html"]
+    assert "&lt;img" in response.json()["html"]
+    assert response.headers["cache-control"] == "no-store"
+    assert len(paths) == 1 and not paths[0].exists()
+    assert signed_in.get("/api/credits").json() == {"credits": 0}
+    assert signed_in.post("/api/credits/initialize", json={}).json() == {"credits": 0}
+    assert signed_in.post("/api/analyze", json=image_payload(workflow)).status_code == 409
+    signed_in.cookies.set("__session", token(subject="user_b"))
+    assert signed_in.post("/api/credits/initialize", json={}).json() == {"credits": 1}
+    assert len(paths) == 1
+
+
+def test_expiry_before_spending(signed_in, application, clerk, monkeypatch):
+    from fastapi import HTTPException
+
+    verify = clerk.verify
+    calls = 0
+
+    def expiring(token):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise HTTPException(401, "Session expired.")
+        return verify(token)
+
+    monkeypatch.setattr(clerk, "verify", expiring)
+    response = signed_in.post("/api/analyze", json=image_payload())
+    assert response.status_code == 401 and calls == 2
+    assert not application[1].exists()
+
+
+def test_image_and_body_limits_precede_spend(signed_in, application):
+    image = BytesIO()
+    Image.new("RGB", (4097, 1)).save(image, format="PNG")
+    assert signed_in.post("/api/analyze", json={
+        **image_payload(),
+        "image": b64encode(image.getvalue()).decode("ascii"),
+    }).status_code == 422
+    assert signed_in.post("/api/analyze", json={
+        **image_payload(),
+        "image": b64encode(b"0" * (5 * 1024 * 1024 + 1)).decode("ascii"),
+    }).status_code == 413
+    assert signed_in.post(
+        "/api/analyze", content=b"0" * 7_000_001, headers={"Content-Type": "application/json"},
+    ).status_code == 413
+    assert not application[1].exists()
+
+
+def test_workflow_failure_keeps_private_details_out_of_response_and_logs(
+    signed_in, application, monkeypatch, caplog,
+):
+    marker = "synthetic private workflow details"
+
+    def broken_workflow(**kwargs):
+        raise RuntimeError(marker)
+
+    app, _ = application
+    monkeypatch.setitem(app.state._state, "workflow_classes", {"recipe": broken_workflow})
+    response = signed_in.post("/api/analyze", json=image_payload())
+    assert response.status_code == 502
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-request-id"] in caplog.text
+    assert marker not in caplog.text and marker not in response.text
+
+
+def test_concurrent_owners_receive_only_their_own_image_result(application, token, monkeypatch):
+    app, _ = application
+    concurrent = Barrier(2, timeout=10)
+    paths = []
+
+    class FakeCrew:
+        def __init__(self, image_data, **kwargs):
+            self.path = Path(image_data)
+            paths.append(self.path)
+
+        def crew(self):
+            return self
+
+        def kickoff(self, inputs):
+            concurrent.wait()
+            with Image.open(self.path) as image:
+                red, _, blue = image.getpixel((0, 0))
+            return {"recipes": [{
+                "title": "red result" if red > blue else "blue result",
+                "ingredients": ["apple"],
+                "instructions": "Slice the apple.",
+            }]}
+
+    monkeypatch.setitem(app.state._state, "workflow_classes", {"recipe": FakeCrew})
+
+    def submit(subject, color):
+        with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+            client.cookies.set("__session", token(subject))
+            response = client.post("/api/analyze", json=image_payload(color=color))
+            assert response.status_code == 200
+            assert client.get("/api/credits").json() == {"credits": 0}
+            return response.json()["html"]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        red = executor.submit(submit, "user_a", "red")
+        blue = executor.submit(submit, "user_b", "blue")
+        assert "red result" in red.result() and "blue result" not in red.result()
+        assert "blue result" in blue.result() and "red result" not in blue.result()
+    assert len(set(paths)) == 2 and all(not path.exists() for path in paths)
