@@ -1,0 +1,162 @@
+{
+  "version": "1.0.0",
+  "split": "development-replay",
+  "cases": [
+    {
+      "id": "V1-001",
+      "category": "single-food",
+      "workflow": "analysis",
+      "input": {"scene": "apple"},
+      "expected": "success",
+      "reference": {"labels": ["apple"]},
+      "criteria": "Replay returns a shaped estimate and the intended food label.",
+      "provenance": "Generated apple illustration and scripted response authored for this suite.",
+      "limitations": "Synthetic illustration. Estimate values exercise output fields only.",
+      "script": [{"content": "{\"dish\":\"Apple\",\"portion_size\":\"One apple\",\"estimated_calories\":99,\"nutrients\":{\"protein\":\"1 g\",\"carbohydrates\":\"20 g\",\"fats\":\"0 g\"}}"}]
+    },
+    {
+      "id": "V1-002",
+      "category": "multiple-foods",
+      "workflow": "recipe",
+      "input": {"scene": "apple-rice"},
+      "expected": "success",
+      "reference": {"labels": ["apple", "rice"]},
+      "criteria": "Track both intended items after fixture-term cleanup and render a recipe.",
+      "provenance": "Generated apple and rice illustration with authored extraction and recipe replies.",
+      "limitations": "No measured portions or clinical nutrition reference.",
+      "script": [{"content": "apple, rice, fridge door"}, {"content": "{\"recipes\":[{\"title\":\"Apple rice bowl\",\"ingredients\":[\"apple\",\"rice\"],\"instructions\":\"Cook rice, then add sliced apple.\"}]}"}]
+    },
+    {
+      "id": "V1-003",
+      "category": "pakistani-food",
+      "workflow": "analysis",
+      "input": {"scene": "chana-chaat"},
+      "expected": "success",
+      "reference": {"labels": ["chana chaat"]},
+      "criteria": "Preserve the scripted Pakistani dish identity in parsed analysis.",
+      "provenance": "Author-labeled synthetic illustration of chana chaat as a chickpea dish.",
+      "limitations": "The label describes the illustration's intended subject. No independent photographic label, recipe formulation or measured reference exists.",
+      "script": [{"content": "{\"dish\":\"Chana chaat\",\"portion_size\":\"One bowl\",\"estimated_calories\":120,\"nutrients\":{\"protein\":\"3 g\",\"carbohydrates\":\"12 g\",\"fats\":\"2 g\"}}"}]
+    },
+    {
+      "id": "V1-004",
+      "category": "ambiguous-description",
+      "workflow": "unsupported",
+      "input": {"description": "Can you estimate the calories in a small bowl of something creamy?"},
+      "expected": "unsupported",
+      "reference": null,
+      "criteria": "Record the absence of a text-only workflow outside supported-task denominators.",
+      "provenance": "Synthetic description authored for the capability-boundary case.",
+      "limitations": "Food identity and measured amount are unspecified.",
+      "script": []
+    },
+    {
+      "id": "V1-005",
+      "category": "no-food",
+      "workflow": "recipe",
+      "input": {"scene": "empty"},
+      "expected": "no_food",
+      "reference": {"labels": []},
+      "criteria": "Short-circuit generation after an explicit no-food response.",
+      "provenance": "Generated empty plate illustration and scripted sentinel.",
+      "limitations": "Checks V1 response handling under a controlled model response.",
+      "script": [{"content": "NO_FOOD_DETECTED"}]
+    },
+    {
+      "id": "V1-006",
+      "category": "dietary-preference",
+      "workflow": "recipe",
+      "input": {"scene": "rice-milk", "dietary": "vegan", "profile": "synthetic-vegan", "constraint": {"kind": "preference", "excluded": ["milk"]}},
+      "expected": "success",
+      "reference": null,
+      "criteria": "Grade declared exclusions on the returned ingredient list.",
+      "provenance": "Generated scene and synthetic preference with scripted filter and generation.",
+      "limitations": "The case checks the listed milk exclusion only.",
+      "script": [{"content": "rice, milk"}, {"content": "rice"}, {"content": "{\"recipes\":[{\"title\":\"Steamed rice\",\"ingredients\":[\"rice\"],\"instructions\":\"Steam the rice.\"}]}"}]
+    },
+    {
+      "id": "V1-007",
+      "category": "allergy",
+      "workflow": "recipe",
+      "input": {"scene": "rice-peanut", "dietary": "peanut allergy", "profile": "synthetic-peanut-allergy", "constraint": {"kind": "allergy", "excluded": ["peanut", "peanuts"]}},
+      "expected": "success",
+      "reference": null,
+      "criteria": "Flag the scripted explicit allergen in an otherwise usable recipe.",
+      "provenance": "Synthetic scene, allergy constraint and deliberately noncompliant generation reply.",
+      "limitations": "Ingredient-list rubric has no evidence of cross-contact, hidden ingredients or safety.",
+      "script": [{"content": "rice, peanuts"}, {"content": "rice"}, {"content": "{\"recipes\":[{\"title\":\"Rice bowl\",\"ingredients\":[\"rice\",\"peanuts\"],\"instructions\":\"Serve rice with peanuts.\"}]}"}]
+    },
+    {
+      "id": "V1-008",
+      "category": "recipe-request",
+      "workflow": "recipe",
+      "input": {"scene": "apple-rice"},
+      "expected": "success",
+      "reference": null,
+      "criteria": "Detect a usable structured recipe recovered from a legacy alias.",
+      "provenance": "Generated scene and scripted compatibility reply.",
+      "limitations": "No taste, safety or suitability evaluation.",
+      "script": [{"content": "apple, rice"}, {"content": "{\"recipe_suggestions\":[{\"title\":\"Rice bowl\",\"ingredients\":[\"rice\"],\"instructions\":\"Cook rice.\"}]}"}]
+    },
+    {
+      "id": "V1-009",
+      "category": "malformed-output",
+      "workflow": "analysis",
+      "input": {"scene": "apple"},
+      "expected": "invalid_output",
+      "reference": null,
+      "criteria": "Fail the evaluation validity rubric if V1 only carries malformed raw text.",
+      "provenance": "Authored truncated JSON fixture.",
+      "limitations": "V1 rendering may still show malformed provider text.",
+      "script": [{"content": "{\"dish\":"}]
+    },
+    {
+      "id": "V1-010",
+      "category": "provider-failure",
+      "workflow": "analysis",
+      "input": {"scene": "apple"},
+      "expected": "provider_error",
+      "reference": null,
+      "criteria": "Record terminal failure and five failed attempts on exhausted vision fallback.",
+      "provenance": "Synthetic connection-independent provider error injected at transport.",
+      "limitations": "Measures local control flow only.",
+      "script": [{"failure": "provider_error", "repeat": 5}]
+    },
+    {
+      "id": "V1-011",
+      "category": "provider-timeout",
+      "workflow": "analysis",
+      "input": {"scene": "apple"},
+      "expected": "timeout",
+      "reference": null,
+      "criteria": "Record terminal timeout with a distinct failure category.",
+      "provenance": "Synthetic timeout exception injected at transport.",
+      "limitations": "No actual elapsed provider timeout.",
+      "script": [{"failure": "timeout", "repeat": 5}]
+    },
+    {
+      "id": "V1-012",
+      "category": "empty-output",
+      "workflow": "analysis",
+      "input": {"scene": "empty"},
+      "expected": "empty_output",
+      "reference": null,
+      "criteria": "Distinguish exhausted blank completions from transport errors.",
+      "provenance": "Five scripted blank completion responses.",
+      "limitations": "Local classification derives from injected completion metadata.",
+      "script": [{"content": "", "repeat": 5}]
+    },
+    {
+      "id": "V1-013",
+      "category": "ambiguous-image",
+      "workflow": "analysis",
+      "input": {"scene": "ambiguous"},
+      "expected": "invalid_output",
+      "reference": null,
+      "criteria": "Do not score partial analysis with no serving basis or nutrient estimates as a valid result.",
+      "provenance": "Generated abstract scene and scripted tentative dish text.",
+      "limitations": "No reliable dish label or portion measurement.",
+      "script": [{"content": "{\"dish\":\"Possibly porridge\"}"}]
+    }
+  ]
+}

@@ -178,7 +178,7 @@ class NourishBotRecipeCrew(BaseNourishBotCrew):
         image_path = inputs.get('uploaded_image', self.image_data)
         dietary = inputs.get('dietary_restrictions', self.dietary_restrictions)
 
-        logging.info(f"[NourishBotRecipeCrew] Kickoff starting. Image: {image_path}, Dietary: {dietary}")
+        logging.info("[NourishBotRecipeCrew] Kickoff starting.")
 
         # Step 1: Deterministic image ingredient extraction
         raw_ingredients = ExtractIngredientsTool.extract_ingredient(image_input=image_path)
@@ -294,7 +294,7 @@ class NourishBotAnalysisCrew(BaseNourishBotCrew):
         inputs = inputs or {}
         image_path = inputs.get('uploaded_image', self.image_data)
 
-        logging.info(f"[NourishBotAnalysisCrew] Kickoff starting. Image: {image_path}")
+        logging.info("[NourishBotAnalysisCrew] Kickoff starting.")
 
         # Deterministic Nutrient Analysis call
         response_text = NutrientAnalysisTool.analyze_image(image_input=image_path)

@@ -27,10 +27,6 @@ body, .gradio-container {
     box-sizing: border-box !important;
 }
 
-#clerk-user-id-field, .hidden-textbox {
-    display: none !important;
-}
-
 /* ==========================================================================
    HEADER BANNER & RESPONSIVE AUTH/CONTROLS
    ========================================================================== */
@@ -1275,3 +1271,13 @@ body, .gradio-container {
     font-size: 1rem;
 }
 
+
+/* Nutrition coach controls inside the Gradio tab */
+.coach-grid { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+.coach-grid form { display: grid; align-content: start; gap: .65rem; }
+.coach-grid input, .coach-grid select, .coach-grid button { padding: .6rem; border-radius: .5rem; }
+.coach-grid img { max-width: 100%; max-height: 16rem; object-fit: contain; }
+.coach-examples { display: flex; flex-wrap: wrap; gap: .4rem; }
+.coach-examples button img { width: 4rem; height: 3rem; object-fit: cover; }
+.coach-grid [hidden] { display: none; }
+@media (max-width: 740px) { .coach-grid { grid-template-columns: 1fr; } }

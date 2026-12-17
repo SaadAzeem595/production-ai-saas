@@ -20,3 +20,7 @@ Public browser requests cross into server authorization. Clerk-signed tokens and
 ## Incident and residual risk
 
 On suspected identity or ledger compromise, restrict affected entry points, pause spend and Checkout when needed, preserve authorized redacted evidence, and use [the recovery plan](../architecture/migration-strategy.md#rollback-and-recovery). Assign a release owner and security reviewer to investigate; track disputed credit changes as auditable entries. Vendor availability, offline token revocation lag, ambiguous legacy ownership, and model correctness remain residual risks. Resolve release-blocking decisions in the [decision register](../architecture/migration-strategy.md#open-decisions).
+
+## Task 02 boundary updates
+
+The [Task 02 assessment](server-authentication-spec.md) records the source findings and the [authentication runbook](authentication.md) records the implemented controls and limitations. The Gradio mount exposes a public shell and no generated private data or AI routes. FastAPI owns authorized uploads, analysis and results. Stripe and credit writes remain isolated until the financial release gates are met. Hosted cookies, ingress, operational logs, recovery and release readiness require separate evidence.

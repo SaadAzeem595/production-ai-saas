@@ -1,0 +1,28 @@
+<div class="coach-grid">
+    <form id="coach-form">
+        <h2>Upload a meal or fridge photo</h2>
+        <label for="coach-image">Food image</label>
+        <input id="coach-image" type="file" accept="image/jpeg,image/png,image/webp">
+        <img id="coach-preview" alt="Selected food image" hidden>
+        <label for="coach-dietary">Dietary restrictions (optional)</label>
+        <input id="coach-dietary" type="text" maxlength="500" placeholder="For example, vegan or gluten-free">
+        <label for="coach-workflow">Workflow</label>
+        <select id="coach-workflow">
+            <option value="recipe">Recipe recommendations</option>
+            <option value="analysis">Nutrient and macro audit</option>
+        </select>
+        <button id="coach-submit" type="submit" class="btn-primary">Analyze photo</button>
+        <p>Try an example image</p>
+        <div class="coach-examples">
+            <button type="button" data-example="1" data-workflow="recipe" data-dietary="vegan" aria-label="Example 1, vegan recipe"><img src="/examples/food-1.jpg" alt=""></button>
+            <button type="button" data-example="2" data-workflow="analysis" aria-label="Example 2, nutrition analysis"><img src="/examples/food-2.jpg" alt=""></button>
+            <button type="button" data-example="3" data-workflow="recipe" data-dietary="keto" aria-label="Example 3, keto recipe"><img src="/examples/food-3.jpg" alt=""></button>
+            <button type="button" data-example="4" data-workflow="analysis" aria-label="Example 4, nutrition analysis"><img src="/examples/food-4.jpg" alt=""></button>
+        </div>
+    </form>
+    <section aria-labelledby="coach-results-title">
+        <h2 id="coach-results-title">Results</h2>
+        <p id="coach-status" role="status">Select an image and a workflow to get started.</p>
+        <div id="coach-result"></div>
+    </section>
+</div>
