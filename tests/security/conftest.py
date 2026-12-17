@@ -94,6 +94,7 @@ def stripe_services(modules, monkeypatch):
 
 @pytest.fixture
 def application(modules, clerk, stripe_services, tmp_path, monkeypatch, billing_target):
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
     sandbox_file = tmp_path / "credits.json"
     monkeypatch.setenv("DATABASE_URL",billing_target.runtime.render_as_string(hide_password=False))
     monkeypatch.setenv("FULFILLMENT_DATABASE_URL",billing_target.role("nutrition_fulfillment").render_as_string(hide_password=False))

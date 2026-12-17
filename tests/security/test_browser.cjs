@@ -54,7 +54,7 @@ test("Clerk session changes suppress late Checkout and image analysis responses"
     };
     vm.runInNewContext(browserScript, {
         document, window: {Clerk: clerk, addEventListener() {}, setInterval() {}},
-        URL, File: class {},
+        crypto: require("node:crypto").webcrypto, URL, File: class {},
         FileReader: class {
             readAsDataURL() { this.result = "data:image/png;base64,dGVzdA=="; this.onload(); }
         },
@@ -124,7 +124,7 @@ test("Clerk session changes suppress late Checkout and image analysis responses"
     assert.equal(get("coach-result").innerHTML, "");
 });
 
-test("Payment return removes the reference and retries only on an explicit click", async () => {
+test("Payment status auto-checks once and supports an explicit retry after sign-in", async () => {
     const returnPage = fs.readFileSync(path.join(__dirname, "../../ui/success.html"), "utf8");
     const script = returnPage.match(/<script>([\s\S]*?)<\/script>/)[1];
     const button = {hidden: false, addEventListener: (event, callback) => { button.click = callback; }};
@@ -146,17 +146,16 @@ test("Payment return removes the reference and retries only on an explicit click
         },
     });
     assert.deepEqual(replaced, [[null, "", "/payment-success"]]);
-    assert.equal(calls.length, 0);
-    const attempt = button.click();
+    assert.equal(calls.length, 1);
     await button.click();
     assert.equal(calls.length, 1);
     resolveRequest({status: 401, ok: false});
-    await attempt;
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(signIn.hidden, false);
     assert.match(status.textContent, /retry confirmation here/);
     assert.equal(calls.length, 1);
     const retry = button.click();
-    resolveRequest({ok: true});
+    resolveRequest({ok: true,json: async () => ({status:"fulfilled"})});
     await retry;
     assert.equal(button.hidden, true);
     assert.equal(signIn.hidden, true);

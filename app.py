@@ -1,4 +1,5 @@
 import logging
+import json
 import os
 import time
 from io import BytesIO
@@ -16,12 +17,16 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
 from credits_manager import Credits, intent
+from src.contracts import MEDIA, AIResponseEnvelope, VERSION, clean
+from src.crew import NourishBotAnalysisCrew, NourishBotRecipeCrew, terminal, validated_output
+from src.execution import Execution
+from src.providers import Failure
+from ui.structured import MESSAGES, render
 from api_security import RequestLimits, limited_body, json_body, no_query
 from checkout import Checkout
 from database.session import DatabaseUnavailable, database_lifespan
 from server_auth import ClerkVerifier, Principal, authenticated_user
 from ui import (
-    extract_crew_output_dict, format_analysis_output, format_recipe_output,
     get_css, get_head, get_header_html, get_home_html, get_payment_html, read_ui_file,
 )
 
@@ -191,6 +196,11 @@ def require_current_session(application, token, owner):
         raise HTTPException(401, "Your session expired. Sign in again.")
 
 
+AI_STATUS = {"PROVIDER_ERROR":503, "RATE_LIMITED":429, "INVALID_OUTPUT":502, "TIMEOUT":504, "INTERNAL_ERROR":500}
+SETTLEMENT = {"TIMEOUT":"timeout", "INVALID_OUTPUT":"invalid", "PROVIDER_ERROR":"failed",
+              "RATE_LIMITED":"failed", "INTERNAL_ERROR":"failed", "REFUSAL":"failed"}
+
+
 def analyze_food(application, image_bytes, restrictions, workflow, token, owner, ref):
     """Private execution path. The HTTP bridge is its only application caller."""
     try:
@@ -209,6 +219,10 @@ def analyze_food(application, image_bytes, restrictions, workflow, token, owner,
         pixels.save(path)
         # Repeat verification before spending in case admission waited for a worker.
         require_current_session(application, token, owner)
+        try:
+            execution = Execution(workflow, bool(restrictions.strip()))
+        except (Failure, ValueError):
+            raise HTTPException(503, "Analysis configuration unavailable. No credit used.") from None
         credits = Credits(application, owner)
         fence = credits.reserve(ref, workflow, image_bytes, restrictions)
         try:
@@ -220,44 +234,35 @@ def analyze_food(application, image_bytes, restrictions, workflow, token, owner,
             raise HTTPException(409, "Reservation is no longer active.")
         outcome = "cancelled"
         try:
-            classes = getattr(application.state, "workflow_classes", None)
-            if classes is None:
-                from src.crew import NourishBotAnalysisCrew, NourishBotRecipeCrew
-
-                classes = {"analysis": NourishBotAnalysisCrew, "recipe": NourishBotRecipeCrew}
-                application.state.workflow_classes = classes
-            arguments = {"image_data": str(path)}
-            if workflow == "recipe":
-                arguments["dietary_restrictions"] = restrictions
-            output = classes[workflow](**arguments).crew().kickoff(inputs={
-                "uploaded_image": str(path),
-                "dietary_restrictions": restrictions,
-                "workflow_type": workflow,
+            classes = getattr(application.state, "workflow_classes",
+                              {"analysis": NourishBotAnalysisCrew, "recipe": NourishBotRecipeCrew})
+            runner = classes[workflow](image_data=str(path), execution=execution, operation_id=ref,
+                                       dietary_restrictions=restrictions)
+            output = runner.crew().kickoff(inputs={
+                "uploaded_image": str(path), "dietary_restrictions": restrictions, "workflow_type": workflow,
             })
-            outcome = "invalid"
-            data = extract_crew_output_dict(output)
-            if not isinstance(data, dict) or not data:
-                raise ValueError
-            if workflow == "recipe":
-                recipes = data.get("recipes",data.get("recipe_suggestions"))
-                if recipes is not None:
-                    if not isinstance(recipes,list) or not all(isinstance(item,dict) for item in recipes):
-                        raise ValueError
-                elif not (data.get("title") or data.get("raw")):
-                    raise ValueError
-            elif not any(field in data for field in ("dish","nutrients","estimated_calories","total_calories")):
-                raise ValueError
-            rendered = format_recipe_output(data) if workflow == "recipe" else format_analysis_output(data)
-            outcome = "success"
-            return rendered
-        except Exception as error:
-            if isinstance(error, TimeoutError):
-                outcome = "timeout"
-            elif outcome != "invalid":
-                outcome = "failed"
-            raise HTTPException(502, "The nutrition workflow could not finish.") from None
-        finally:
+            result = validated_output(output)
+            if (result.workflow, result.operation_id, result.trace) != (workflow, ref, execution.trace):
+                raise Failure("protocol")
+        except Failure as error:
+            result = terminal(execution, ref, error.outcome)
+        except TimeoutError:
+            result = terminal(execution, ref, "TIMEOUT")
+        except (ValueError, TypeError):
+            result = terminal(execution, ref, "INVALID_OUTPUT")
+        except Exception:
+            result = terminal(execution, ref, "INTERNAL_ERROR")
+        except BaseException:
             credits.operate(outcome, ref, fence=fence)
+            raise
+        outcome = SETTLEMENT.get(result.outcome, "success")
+        credits.operate(outcome, ref, fence=fence)
+        logger.info("ai_terminal %s", json.dumps({
+            "trace": str(execution.trace), "workflow": workflow, "schema_version": result.schema_version,
+            "outcome": result.outcome, "settlement": outcome, "retries": execution.retries,
+            "fallback": execution.fallbacks, "duration_ms": int((time.monotonic()-execution.start)*1000)
+        }))
+        return result
 
 
 @app.post("/api/analyze")
@@ -267,9 +272,14 @@ async def submit_analysis(request: Request, owner: Principal = Depends(authentic
 
     no_query(request)
     require_sandbox(request)
+    accept = request.headers.get("accept","").split(";")[0].strip()
+    if "vnd.nutrition-coach.ai." in accept and accept != MEDIA:
+        raise HTTPException(406, "Unsupported AI response version.")
     request.app.state.limits.check("analysis", owner.subject, 8)
     if not request.app.state.slots.acquire(blocking=False):
         raise HTTPException(429, "The nutrition coach is busy. Try again shortly.", headers={"Retry-After": "10"})
+    ref = None
+    workflow = None
     try:
         payload = await json_body(request, {"image", "dietary_restrictions", "workflow"}, maximum=7_000_000)
         workflow = payload["workflow"]
@@ -278,16 +288,32 @@ async def submit_analysis(request: Request, owner: Principal = Depends(authentic
             raise HTTPException(400, "Choose a valid workflow.")
         if not isinstance(restrictions, str) or len(restrictions) > 500:
             raise HTTPException(400, "Dietary preferences may contain up to 500 characters.")
+        ref = intent(request)
         try:
+            if restrictions.strip():
+                clean(restrictions)
             image = b64decode(payload["image"], validate=True)
         except (Error, ValueError, TypeError):
             raise HTTPException(422, "Choose a valid image.") from None
         if not image or len(image) > IMAGE_LIMIT:
             raise HTTPException(413, "Choose an image no larger than 5 MB.")
         result = await run_in_threadpool(
-            analyze_food, request.app, image, restrictions, workflow, request.cookies.get("__session"), owner, intent(request)
+            analyze_food, request.app, image, restrictions, workflow, request.cookies.get("__session"), owner, ref
         )
-        return {"html": result}
+        if accept == MEDIA:
+            return JSONResponse(result.model_dump(mode="json"), media_type=MEDIA,
+                                status_code=AI_STATUS.get(result.outcome,200), headers={"Vary":"Accept"})
+        if result.outcome in AI_STATUS:
+            return JSONResponse({"error": MESSAGES[result.outcome]+" One credit used."},
+                                status_code=502, headers={"Vary":"Accept","X-AI-Terminal":"true"})
+        return JSONResponse({"html": render(result)}, headers={"Vary":"Accept"})
+    except HTTPException as error:
+        if accept == MEDIA and ref is not None and error.status_code in (400,413,422):
+            invalid = AIResponseEnvelope(schema_version=VERSION,operation_id=ref,trace=uuid4(),
+                workflow=workflow,outcome="INVALID_INPUT",data=None,candidates=[],warnings=[],clarification=None)
+            return JSONResponse(invalid.model_dump(mode="json"),media_type=MEDIA,
+                                status_code=error.status_code,headers={"Vary":"Accept"})
+        raise
     finally:
         request.app.state.slots.release()
 

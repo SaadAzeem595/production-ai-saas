@@ -11,6 +11,21 @@ from PIL import Image
 ORIGIN = "https://app.example.test"
 
 
+def typed_output(options, title, workflow="recipe"):
+    from src.contracts import VERSION, NutritionAnalysisResult, RecipeResult
+    from src.crew import terminal
+    if workflow=="recipe":
+        payload=RecipeResult(schema_version=VERSION,recipes=[dict(
+            name=title,description=None,ingredients=[dict(name="apple",source_id=0,amount=None)],
+            steps=["Slice the apple."],servings=1,prep_minutes=5,cook_minutes=0,
+            warnings=[],nutrition=None,missing=["description","nutrition","ingredient_amounts"])])
+    else:
+        payload=NutritionAnalysisResult(schema_version=VERSION,description=title,portion=None,
+            basis="pictured_portion",provenance="model_estimate",warnings=[],missing=["portion"],
+            nutrients=dict(energy_kcal=40,protein_g=8,carbohydrate_g=1,fat_g=0,micronutrients=[]))
+    return terminal(options["execution"],options["operation_id"],"PARTIAL_SUCCESS",payload)
+
+
 def image_payload(workflow="recipe", color="red"):
     image = BytesIO()
     Image.new("RGB", (24, 24), color).save(image, format="PNG")
@@ -94,6 +109,7 @@ def test_authorized_workflow_spends_only_own_credit(signed_in, application, toke
 
     class FakeCrew:
         def __init__(self, image_data, **kwargs):
+            self.options=kwargs
             paths.append(Path(image_data))
             assert paths[-1].is_file()
 
@@ -105,9 +121,7 @@ def test_authorized_workflow_spends_only_own_credit(signed_in, application, toke
             assert inputs["dietary_restrictions"] == "vegan"
             assert Path(inputs["uploaded_image"]) == paths[-1]
             hostile = "<img src=x onerror=alert(1)>"
-            if workflow == "recipe":
-                return {"recipes": [{"title": hostile, "instructions": hostile, "ingredients": ["apple"]}]}
-            return {"dish": hostile, "health_evaluation": hostile, "nutrients": {"protein": "8 g"}}
+            return typed_output(self.options,hostile,workflow)
 
     monkeypatch.setitem(app.state._state, "workflow_classes", {workflow: FakeCrew})
     response = signed_in.post("/api/analyze", json=image_payload(workflow))
@@ -186,6 +200,7 @@ def test_concurrent_owners_receive_only_their_own_image_result(application, toke
 
     class FakeCrew:
         def __init__(self, image_data, **kwargs):
+            self.options=kwargs
             self.path = Path(image_data)
             paths.append(self.path)
 
@@ -196,11 +211,7 @@ def test_concurrent_owners_receive_only_their_own_image_result(application, toke
             concurrent.wait()
             with Image.open(self.path) as image:
                 red, _, blue = image.getpixel((0, 0))
-            return {"recipes": [{
-                "title": "red result" if red > blue else "blue result",
-                "ingredients": ["apple"],
-                "instructions": "Slice the apple.",
-            }]}
+            return typed_output(self.options,"red result" if red > blue else "blue result")
 
     monkeypatch.setitem(app.state._state, "workflow_classes", {"recipe": FakeCrew})
 

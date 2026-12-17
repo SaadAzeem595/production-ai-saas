@@ -1,0 +1,1887 @@
+{
+  "AIResponseEnvelope": {
+    "$defs": {
+      "Micronutrient": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Amount",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "mg",
+              "\u00b5g",
+              "percent_dv"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "amount",
+          "unit"
+        ],
+        "title": "Micronutrient",
+        "type": "object"
+      },
+      "NutrientValues": {
+        "additionalProperties": false,
+        "properties": {
+          "carbohydrate_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carbohydrate G"
+          },
+          "energy_kcal": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Energy Kcal"
+          },
+          "fat_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fat G"
+          },
+          "micronutrients": {
+            "items": {
+              "$ref": "#/$defs/Micronutrient"
+            },
+            "maxItems": 40,
+            "title": "Micronutrients",
+            "type": "array"
+          },
+          "protein_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protein G"
+          }
+        },
+        "required": [
+          "energy_kcal",
+          "protein_g",
+          "carbohydrate_g",
+          "fat_g",
+          "micronutrients"
+        ],
+        "title": "NutrientValues",
+        "type": "object"
+      },
+      "NutritionAnalysisResult": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "pictured_portion",
+              "serving",
+              "100g"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 120,
+            "title": "Description",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Missing",
+            "type": "array"
+          },
+          "nutrients": {
+            "$ref": "#/$defs/NutrientValues"
+          },
+          "portion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "const": "model_estimate",
+            "title": "Provenance",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "ai.v2.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "description",
+          "portion",
+          "basis",
+          "nutrients",
+          "provenance",
+          "missing",
+          "warnings"
+        ],
+        "title": "NutritionAnalysisResult",
+        "type": "object"
+      },
+      "Recipe": {
+        "additionalProperties": false,
+        "properties": {
+          "cook_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cook Minutes"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "ingredients": {
+            "items": {
+              "$ref": "#/$defs/RecipeIngredient"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Ingredients",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "nutrition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NutritionAnalysisResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prep_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prep Minutes"
+          },
+          "servings": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1000,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Servings"
+          },
+          "steps": {
+            "items": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Steps",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "ingredients",
+          "steps",
+          "servings",
+          "prep_minutes",
+          "cook_minutes",
+          "nutrition",
+          "warnings",
+          "missing"
+        ],
+        "title": "Recipe",
+        "type": "object"
+      },
+      "RecipeIngredient": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "source_id": {
+            "exclusiveMaximum": 40,
+            "minimum": 0,
+            "title": "Source Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "amount",
+          "source_id"
+        ],
+        "title": "RecipeIngredient",
+        "type": "object"
+      },
+      "RecipeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "recipes": {
+            "items": {
+              "$ref": "#/$defs/Recipe"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Recipes",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "ai.v2.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "recipes"
+        ],
+        "title": "RecipeResult",
+        "type": "object"
+      },
+      "ServingSize": {
+        "additionalProperties": false,
+        "properties": {
+          "quantity": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Quantity",
+            "type": "number"
+          },
+          "source": {
+            "enum": [
+              "estimated",
+              "suggested"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "piece",
+              "serving",
+              "cup",
+              "tbsp",
+              "tsp"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quantity",
+          "unit",
+          "source"
+        ],
+        "title": "ServingSize",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "candidates": {
+        "items": {
+          "maxLength": 120,
+          "type": "string"
+        },
+        "maxItems": 5,
+        "title": "Candidates",
+        "type": "array"
+      },
+      "clarification": {
+        "anyOf": [
+          {
+            "maxLength": 120,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Clarification"
+      },
+      "data": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/NutritionAnalysisResult"
+          },
+          {
+            "$ref": "#/$defs/RecipeResult"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Data"
+      },
+      "operation_id": {
+        "format": "uuid",
+        "title": "Operation Id",
+        "type": "string"
+      },
+      "outcome": {
+        "enum": [
+          "SUCCESS",
+          "PARTIAL_SUCCESS",
+          "NO_FOOD_DETECTED",
+          "LOW_CONFIDENCE",
+          "CLARIFICATION_REQUIRED",
+          "REFUSAL",
+          "INVALID_INPUT",
+          "INVALID_OUTPUT",
+          "PROVIDER_ERROR",
+          "RATE_LIMITED",
+          "TIMEOUT",
+          "INTERNAL_ERROR"
+        ],
+        "title": "Outcome",
+        "type": "string"
+      },
+      "schema_version": {
+        "const": "ai.v2.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "trace": {
+        "format": "uuid",
+        "title": "Trace",
+        "type": "string"
+      },
+      "warnings": {
+        "items": {
+          "maxLength": 120,
+          "type": "string"
+        },
+        "maxItems": 8,
+        "title": "Warnings",
+        "type": "array"
+      },
+      "workflow": {
+        "enum": [
+          "analysis",
+          "recipe"
+        ],
+        "title": "Workflow",
+        "type": "string"
+      }
+    },
+    "required": [
+      "schema_version",
+      "operation_id",
+      "trace",
+      "workflow",
+      "outcome",
+      "data",
+      "candidates",
+      "warnings",
+      "clarification"
+    ],
+    "title": "AIResponseEnvelope",
+    "type": "object"
+  },
+  "AgentExecutionMetadata": {
+    "additionalProperties": false,
+    "properties": {
+      "attempt": {
+        "title": "Attempt",
+        "type": "integer"
+      },
+      "duration_ms": {
+        "title": "Duration Ms",
+        "type": "integer"
+      },
+      "fallback": {
+        "title": "Fallback",
+        "type": "boolean"
+      },
+      "model": {
+        "maxLength": 120,
+        "title": "Model",
+        "type": "string"
+      },
+      "outcome": {
+        "maxLength": 120,
+        "title": "Outcome",
+        "type": "string"
+      },
+      "prompt_version": {
+        "maxLength": 120,
+        "title": "Prompt Version",
+        "type": "string"
+      },
+      "provider": {
+        "maxLength": 120,
+        "title": "Provider",
+        "type": "string"
+      },
+      "schema_version": {
+        "const": "ai.v2.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "stage": {
+        "enum": [
+          "recognition",
+          "cleanup",
+          "diet",
+          "recipe",
+          "analysis"
+        ],
+        "title": "Stage",
+        "type": "string"
+      },
+      "trace": {
+        "format": "uuid",
+        "title": "Trace",
+        "type": "string"
+      },
+      "workflow": {
+        "enum": [
+          "analysis",
+          "recipe"
+        ],
+        "title": "Workflow",
+        "type": "string"
+      }
+    },
+    "required": [
+      "trace",
+      "workflow",
+      "stage",
+      "provider",
+      "model",
+      "prompt_version",
+      "schema_version",
+      "attempt",
+      "fallback",
+      "duration_ms",
+      "outcome"
+    ],
+    "title": "AgentExecutionMetadata",
+    "type": "object"
+  },
+  "AnalysisCandidate": {
+    "$defs": {
+      "FoodItem": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguous": {
+            "title": "Ambiguous",
+            "type": "boolean"
+          },
+          "candidates": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Candidates",
+            "type": "array"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "null"
+          },
+          "ingredients": {
+            "items": {
+              "$ref": "#/$defs/Ingredient"
+            },
+            "maxItems": 40,
+            "title": "Ingredients",
+            "type": "array"
+          },
+          "label": {
+            "maxLength": 120,
+            "title": "Label",
+            "type": "string"
+          },
+          "portion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "candidates",
+          "portion",
+          "ingredients",
+          "confidence",
+          "ambiguous"
+        ],
+        "title": "FoodItem",
+        "type": "object"
+      },
+      "FoodRecognitionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "detected",
+              "ambiguous",
+              "no_food",
+              "clarify"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/$defs/FoodItem"
+            },
+            "maxItems": 40,
+            "title": "Items",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": "ai.v2.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "decision",
+          "items"
+        ],
+        "title": "FoodRecognitionResult",
+        "type": "object"
+      },
+      "Ingredient": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "amount"
+        ],
+        "title": "Ingredient",
+        "type": "object"
+      },
+      "Micronutrient": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Amount",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "mg",
+              "\u00b5g",
+              "percent_dv"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "amount",
+          "unit"
+        ],
+        "title": "Micronutrient",
+        "type": "object"
+      },
+      "NutrientValues": {
+        "additionalProperties": false,
+        "properties": {
+          "carbohydrate_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carbohydrate G"
+          },
+          "energy_kcal": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Energy Kcal"
+          },
+          "fat_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fat G"
+          },
+          "micronutrients": {
+            "items": {
+              "$ref": "#/$defs/Micronutrient"
+            },
+            "maxItems": 40,
+            "title": "Micronutrients",
+            "type": "array"
+          },
+          "protein_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protein G"
+          }
+        },
+        "required": [
+          "energy_kcal",
+          "protein_g",
+          "carbohydrate_g",
+          "fat_g",
+          "micronutrients"
+        ],
+        "title": "NutrientValues",
+        "type": "object"
+      },
+      "NutritionAnalysisResult": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "pictured_portion",
+              "serving",
+              "100g"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 120,
+            "title": "Description",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Missing",
+            "type": "array"
+          },
+          "nutrients": {
+            "$ref": "#/$defs/NutrientValues"
+          },
+          "portion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "const": "model_estimate",
+            "title": "Provenance",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "ai.v2.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "description",
+          "portion",
+          "basis",
+          "nutrients",
+          "provenance",
+          "missing",
+          "warnings"
+        ],
+        "title": "NutritionAnalysisResult",
+        "type": "object"
+      },
+      "ServingSize": {
+        "additionalProperties": false,
+        "properties": {
+          "quantity": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Quantity",
+            "type": "number"
+          },
+          "source": {
+            "enum": [
+              "estimated",
+              "suggested"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "piece",
+              "serving",
+              "cup",
+              "tbsp",
+              "tsp"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quantity",
+          "unit",
+          "source"
+        ],
+        "title": "ServingSize",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "nutrition": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/NutritionAnalysisResult"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "recognition": {
+        "$ref": "#/$defs/FoodRecognitionResult"
+      },
+      "schema_version": {
+        "const": "ai.v2.0",
+        "title": "Schema Version",
+        "type": "string"
+      }
+    },
+    "required": [
+      "schema_version",
+      "recognition",
+      "nutrition"
+    ],
+    "title": "AnalysisCandidate",
+    "type": "object"
+  },
+  "DietaryConstraintResult": {
+    "additionalProperties": false,
+    "properties": {
+      "allowed": {
+        "items": {
+          "exclusiveMaximum": 40,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxItems": 40,
+        "title": "Allowed",
+        "type": "array"
+      },
+      "excluded": {
+        "items": {
+          "exclusiveMaximum": 40,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxItems": 40,
+        "title": "Excluded",
+        "type": "array"
+      },
+      "schema_version": {
+        "const": "ai.v2.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "unresolved": {
+        "items": {
+          "exclusiveMaximum": 40,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxItems": 40,
+        "title": "Unresolved",
+        "type": "array"
+      },
+      "warnings": {
+        "items": {
+          "maxLength": 120,
+          "type": "string"
+        },
+        "maxItems": 8,
+        "title": "Warnings",
+        "type": "array"
+      }
+    },
+    "required": [
+      "schema_version",
+      "allowed",
+      "excluded",
+      "unresolved",
+      "warnings"
+    ],
+    "title": "DietaryConstraintResult",
+    "type": "object"
+  },
+  "FoodRecognitionResult": {
+    "$defs": {
+      "FoodItem": {
+        "additionalProperties": false,
+        "properties": {
+          "ambiguous": {
+            "title": "Ambiguous",
+            "type": "boolean"
+          },
+          "candidates": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Candidates",
+            "type": "array"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "null"
+          },
+          "ingredients": {
+            "items": {
+              "$ref": "#/$defs/Ingredient"
+            },
+            "maxItems": 40,
+            "title": "Ingredients",
+            "type": "array"
+          },
+          "label": {
+            "maxLength": 120,
+            "title": "Label",
+            "type": "string"
+          },
+          "portion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "candidates",
+          "portion",
+          "ingredients",
+          "confidence",
+          "ambiguous"
+        ],
+        "title": "FoodItem",
+        "type": "object"
+      },
+      "Ingredient": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "amount"
+        ],
+        "title": "Ingredient",
+        "type": "object"
+      },
+      "ServingSize": {
+        "additionalProperties": false,
+        "properties": {
+          "quantity": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Quantity",
+            "type": "number"
+          },
+          "source": {
+            "enum": [
+              "estimated",
+              "suggested"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "piece",
+              "serving",
+              "cup",
+              "tbsp",
+              "tsp"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quantity",
+          "unit",
+          "source"
+        ],
+        "title": "ServingSize",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "decision": {
+        "enum": [
+          "detected",
+          "ambiguous",
+          "no_food",
+          "clarify"
+        ],
+        "title": "Decision",
+        "type": "string"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/FoodItem"
+        },
+        "maxItems": 40,
+        "title": "Items",
+        "type": "array"
+      },
+      "schema_version": {
+        "const": "ai.v2.0",
+        "title": "Schema Version",
+        "type": "string"
+      }
+    },
+    "required": [
+      "schema_version",
+      "decision",
+      "items"
+    ],
+    "title": "FoodRecognitionResult",
+    "type": "object"
+  },
+  "IngredientExtractionResult": {
+    "additionalProperties": false,
+    "properties": {
+      "ingredients": {
+        "items": {
+          "maxLength": 120,
+          "type": "string"
+        },
+        "maxItems": 40,
+        "minItems": 1,
+        "title": "Ingredients",
+        "type": "array"
+      },
+      "schema_version": {
+        "const": "ai.v2.0",
+        "title": "Schema Version",
+        "type": "string"
+      }
+    },
+    "required": [
+      "schema_version",
+      "ingredients"
+    ],
+    "title": "IngredientExtractionResult",
+    "type": "object"
+  },
+  "NutritionAnalysisResult": {
+    "$defs": {
+      "Micronutrient": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Amount",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "mg",
+              "\u00b5g",
+              "percent_dv"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "amount",
+          "unit"
+        ],
+        "title": "Micronutrient",
+        "type": "object"
+      },
+      "NutrientValues": {
+        "additionalProperties": false,
+        "properties": {
+          "carbohydrate_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carbohydrate G"
+          },
+          "energy_kcal": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Energy Kcal"
+          },
+          "fat_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fat G"
+          },
+          "micronutrients": {
+            "items": {
+              "$ref": "#/$defs/Micronutrient"
+            },
+            "maxItems": 40,
+            "title": "Micronutrients",
+            "type": "array"
+          },
+          "protein_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protein G"
+          }
+        },
+        "required": [
+          "energy_kcal",
+          "protein_g",
+          "carbohydrate_g",
+          "fat_g",
+          "micronutrients"
+        ],
+        "title": "NutrientValues",
+        "type": "object"
+      },
+      "ServingSize": {
+        "additionalProperties": false,
+        "properties": {
+          "quantity": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Quantity",
+            "type": "number"
+          },
+          "source": {
+            "enum": [
+              "estimated",
+              "suggested"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "piece",
+              "serving",
+              "cup",
+              "tbsp",
+              "tsp"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quantity",
+          "unit",
+          "source"
+        ],
+        "title": "ServingSize",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "basis": {
+        "enum": [
+          "pictured_portion",
+          "serving",
+          "100g"
+        ],
+        "title": "Basis",
+        "type": "string"
+      },
+      "description": {
+        "maxLength": 120,
+        "title": "Description",
+        "type": "string"
+      },
+      "missing": {
+        "items": {
+          "maxLength": 120,
+          "type": "string"
+        },
+        "maxItems": 40,
+        "title": "Missing",
+        "type": "array"
+      },
+      "nutrients": {
+        "$ref": "#/$defs/NutrientValues"
+      },
+      "portion": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ServingSize"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "provenance": {
+        "const": "model_estimate",
+        "title": "Provenance",
+        "type": "string"
+      },
+      "schema_version": {
+        "const": "ai.v2.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "warnings": {
+        "items": {
+          "maxLength": 120,
+          "type": "string"
+        },
+        "maxItems": 8,
+        "title": "Warnings",
+        "type": "array"
+      }
+    },
+    "required": [
+      "schema_version",
+      "description",
+      "portion",
+      "basis",
+      "nutrients",
+      "provenance",
+      "missing",
+      "warnings"
+    ],
+    "title": "NutritionAnalysisResult",
+    "type": "object"
+  },
+  "ProviderError": {
+    "additionalProperties": false,
+    "properties": {
+      "category": {
+        "enum": [
+          "configuration",
+          "authentication",
+          "permission",
+          "invalid_request",
+          "unavailable",
+          "network",
+          "timeout",
+          "rate",
+          "quota",
+          "refusal",
+          "empty",
+          "malformed",
+          "protocol",
+          "budget"
+        ],
+        "title": "Category",
+        "type": "string"
+      },
+      "retry_after": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Retry After"
+      },
+      "retryable": {
+        "title": "Retryable",
+        "type": "boolean"
+      },
+      "status": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Status"
+      }
+    },
+    "required": [
+      "category",
+      "status",
+      "retryable",
+      "retry_after"
+    ],
+    "title": "ProviderError",
+    "type": "object"
+  },
+  "RecipeResult": {
+    "$defs": {
+      "Micronutrient": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Amount",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "mg",
+              "\u00b5g",
+              "percent_dv"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "amount",
+          "unit"
+        ],
+        "title": "Micronutrient",
+        "type": "object"
+      },
+      "NutrientValues": {
+        "additionalProperties": false,
+        "properties": {
+          "carbohydrate_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carbohydrate G"
+          },
+          "energy_kcal": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Energy Kcal"
+          },
+          "fat_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fat G"
+          },
+          "micronutrients": {
+            "items": {
+              "$ref": "#/$defs/Micronutrient"
+            },
+            "maxItems": 40,
+            "title": "Micronutrients",
+            "type": "array"
+          },
+          "protein_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protein G"
+          }
+        },
+        "required": [
+          "energy_kcal",
+          "protein_g",
+          "carbohydrate_g",
+          "fat_g",
+          "micronutrients"
+        ],
+        "title": "NutrientValues",
+        "type": "object"
+      },
+      "NutritionAnalysisResult": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "pictured_portion",
+              "serving",
+              "100g"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 120,
+            "title": "Description",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Missing",
+            "type": "array"
+          },
+          "nutrients": {
+            "$ref": "#/$defs/NutrientValues"
+          },
+          "portion": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provenance": {
+            "const": "model_estimate",
+            "title": "Provenance",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "ai.v2.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "description",
+          "portion",
+          "basis",
+          "nutrients",
+          "provenance",
+          "missing",
+          "warnings"
+        ],
+        "title": "NutritionAnalysisResult",
+        "type": "object"
+      },
+      "Recipe": {
+        "additionalProperties": false,
+        "properties": {
+          "cook_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cook Minutes"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "ingredients": {
+            "items": {
+              "$ref": "#/$defs/RecipeIngredient"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Ingredients",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "nutrition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NutritionAnalysisResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prep_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prep Minutes"
+          },
+          "servings": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1000,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Servings"
+          },
+          "steps": {
+            "items": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Steps",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "maxLength": 120,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "ingredients",
+          "steps",
+          "servings",
+          "prep_minutes",
+          "cook_minutes",
+          "nutrition",
+          "warnings",
+          "missing"
+        ],
+        "title": "Recipe",
+        "type": "object"
+      },
+      "RecipeIngredient": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ServingSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "source_id": {
+            "exclusiveMaximum": 40,
+            "minimum": 0,
+            "title": "Source Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "amount",
+          "source_id"
+        ],
+        "title": "RecipeIngredient",
+        "type": "object"
+      },
+      "ServingSize": {
+        "additionalProperties": false,
+        "properties": {
+          "quantity": {
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "minimum": 0,
+            "title": "Quantity",
+            "type": "number"
+          },
+          "source": {
+            "enum": [
+              "estimated",
+              "suggested"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "piece",
+              "serving",
+              "cup",
+              "tbsp",
+              "tsp"
+            ],
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quantity",
+          "unit",
+          "source"
+        ],
+        "title": "ServingSize",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "recipes": {
+        "items": {
+          "$ref": "#/$defs/Recipe"
+        },
+        "maxItems": 5,
+        "minItems": 1,
+        "title": "Recipes",
+        "type": "array"
+      },
+      "schema_version": {
+        "const": "ai.v2.0",
+        "title": "Schema Version",
+        "type": "string"
+      }
+    },
+    "required": [
+      "schema_version",
+      "recipes"
+    ],
+    "title": "RecipeResult",
+    "type": "object"
+  }
+}

@@ -28,7 +28,7 @@ async function accountRequest(url, body) {
     }
     const response = await fetch(url, options);
     const result = await response.json();
-    if (operation && response.status < 500 && response.status !== 429 &&
+    if (operation && (response.status < 500 || response.headers?.get("X-AI-Terminal") === "true") && response.status !== 429 &&
         options.headers["Idempotency-Key"] === intents.get(key)) intents.delete(key);
     if (!response.ok) {
         const message = response.status === 401
