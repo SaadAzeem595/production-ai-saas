@@ -35,6 +35,26 @@ def test_public_shell_and_script(http):
     assert "localStorage" not in browser and "sessionStorage" not in browser
 
 
+def test_database_lifespan_is_composed_with_gradio(modules, monkeypatch):
+    from unittest.mock import Mock
+
+    from fastapi.testclient import TestClient
+
+    app = modules.application.app
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.get("/").status_code == 200
+        assert app.state.database is None
+    engine = Mock()
+    monkeypatch.setattr("database.session.create_engine", engine)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://identity:synthetic@127.0.0.1/fixture")
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert client.get("/").status_code == 200
+        assert app.state.database is not None
+        engine.return_value.connect.assert_not_called()
+    assert app.state.database is None
+    engine.return_value.dispose.assert_called_once()
+
+
 @pytest.mark.parametrize(("method", "path"), [
     ("POST", "/gradio_api/run/analyze_food"),
     ("POST", "/gradio_api/call/analyze_food"),

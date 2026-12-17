@@ -2,6 +2,8 @@
 
 **Status** Pending implementation approval
 
+The approved [Task 03 package](../../specs/003-database-foundation/spec.md) implements only the identity foundation and uses a single Alembic migration history. The broader initial schema and Supabase CLI workflow below are retained as prior design proposals. Use the [implemented migration procedure](database-migrations.md) for the application schema.
+
 ## Repository findings and scope
 
 [credits_manager.py](../../credits_manager.py) manages the JSON credit store. [app.py](../../app.py) uses it for the credit balance, analysis charging and payment return. The inspected runtime paths and dependencies contain no PostgreSQL client, ORM, migration directory or existing Supabase integration. [src/models.py](../../src/models.py) defines AI response models and remains the reference for saved recipe payloads. The [database ADR](adr/0001-database-selection.md) on disk is marked Proposed. This specification applies the requested Supabase direction to the persistence foundation.

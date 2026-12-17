@@ -38,7 +38,7 @@ def offline_source(directory, *, current=False):
     """Run inside a disposable source copy with controlled environment and egress."""
     directory = Path(directory).resolve()
     if current:
-        for name in (*SOURCE_PATHS, "api_security.py", "checkout.py", "server_auth.py"):
+        for name in (*SOURCE_PATHS, "api_security.py", "checkout.py", "server_auth.py", "database"):
             source = ROOT / name
             if source.is_dir():
                 shutil.copytree(source, directory / name, ignore=shutil.ignore_patterns("__pycache__"))
@@ -97,7 +97,7 @@ def offline_source(directory, *, current=False):
     original_directory = Path.cwd()
     prefixes = ("app", "credits_manager", "src", "ui")
     if current:
-        prefixes += ("api_security", "checkout", "server_auth")
+        prefixes += ("api_security", "checkout", "server_auth", "database")
     old_modules = {
         name: module for name, module in sys.modules.copy().items()
         if name.split(".")[0] in prefixes

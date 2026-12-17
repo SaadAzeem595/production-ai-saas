@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 import credits_manager
 from api_security import RequestLimits, json_body, no_query
 from checkout import Checkout
+from database.session import DatabaseUnavailable, database_lifespan
 from server_auth import ClerkVerifier, Principal, authenticated_user
 from ui import (
     extract_crew_output_dict, format_analysis_output, format_recipe_output,
@@ -48,7 +49,7 @@ sandbox_enabled = (
 credits_manager.DB_FILE = os.getenv("CREDIT_STATE_FILE") or str(ROOT / "user_credits.json")
 
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=database_lifespan)
 app.state.clerk = ClerkVerifier.from_environment()
 app.state.credit_issuer = os.getenv("CREDIT_STATE_ISSUER", "")
 app.state.checkout = Checkout(sandbox_enabled and app.state.credit_issuer == app.state.clerk.issuer)
@@ -93,6 +94,11 @@ async def controlled_error(request, error):
 @app.exception_handler(stripe.StripeError)
 async def stripe_error(request, error):
     return JSONResponse({"error": "The payment service is temporarily unavailable."}, status_code=502)
+
+
+@app.exception_handler(DatabaseUnavailable)
+async def database_error(request, error):
+    return JSONResponse({"error": str(error)}, status_code=503)
 
 
 def credit_operation(operation, *args):

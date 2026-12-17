@@ -1,0 +1,1 @@
+"""Backend-only PostgreSQL persistence."""
