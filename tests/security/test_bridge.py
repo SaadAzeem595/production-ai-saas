@@ -1,3 +1,4 @@
+from uuid import uuid4
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -5,7 +6,6 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
-from fastapi.testclient import TestClient
 from PIL import Image
 
 ORIGIN = "https://app.example.test"
@@ -46,7 +46,7 @@ def test_database_lifespan_is_composed_with_gradio(modules, monkeypatch):
         assert app.state.database is None
     engine = Mock()
     monkeypatch.setattr("database.session.create_engine", engine)
-    monkeypatch.setenv("DATABASE_URL", "postgresql://identity:synthetic@127.0.0.1/fixture")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://nutrition_identity:synthetic@127.0.0.1/fixture")
     with TestClient(app, base_url=ORIGIN) as client:
         assert client.get("/").status_code == 200
         assert app.state.database is not None
@@ -119,6 +119,8 @@ def test_authorized_workflow_spends_only_own_credit(signed_in, application, toke
     assert signed_in.get("/api/credits").json() == {"credits": 0}
     assert signed_in.post("/api/credits/initialize", json={}).json() == {"credits": 0}
     assert signed_in.post("/api/analyze", json=image_payload(workflow)).status_code == 409
+    signed_in.headers["Idempotency-Key"] = str(uuid4())
+    assert signed_in.post("/api/analyze", json=image_payload(workflow)).status_code == 409
     signed_in.cookies.set("__session", token(subject="user_b"))
     assert signed_in.post("/api/credits/initialize", json={}).json() == {"credits": 1}
     assert len(paths) == 1
@@ -177,7 +179,7 @@ def test_workflow_failure_keeps_private_details_out_of_response_and_logs(
     assert marker not in caplog.text and marker not in response.text
 
 
-def test_concurrent_owners_receive_only_their_own_image_result(application, token, monkeypatch):
+def test_concurrent_owners_receive_only_their_own_image_result(application, token, monkeypatch, http):
     app, _ = application
     concurrent = Barrier(2, timeout=10)
     paths = []
@@ -203,12 +205,13 @@ def test_concurrent_owners_receive_only_their_own_image_result(application, toke
     monkeypatch.setitem(app.state._state, "workflow_classes", {"recipe": FakeCrew})
 
     def submit(subject, color):
-        with TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
-            client.cookies.set("__session", token(subject))
-            response = client.post("/api/analyze", json=image_payload(color=color))
-            assert response.status_code == 200
-            assert client.get("/api/credits").json() == {"credits": 0}
-            return response.json()["html"]
+        # Both requests share one application lifespan and independent session headers.
+        headers = {"Origin": ORIGIN, "Idempotency-Key": str(uuid4()),
+                   "Cookie": "__session=" + token(subject)}
+        response = http.post("/api/analyze", headers=headers, json=image_payload(color=color))
+        assert response.status_code == 200
+        assert http.get("/api/credits", headers=headers).json() == {"credits": 0}
+        return response.json()["html"]
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         red = executor.submit(submit, "user_a", "red")
@@ -216,3 +219,24 @@ def test_concurrent_owners_receive_only_their_own_image_result(application, toke
         assert "red result" in red.result() and "blue result" not in red.result()
         assert "blue result" in blue.result() and "red result" not in blue.result()
     assert len(set(paths)) == 2 and all(not path.exists() for path in paths)
+
+
+@pytest.mark.parametrize("bad",[TimeoutError,{},None,{"recipes":"bad"}])
+def test_bad_provider_is_charged_once(signed_in,application,monkeypatch,bad):
+    calls=[]
+    class Broken:
+        def __init__(self,**kwargs):
+            calls.append(1)
+
+        def crew(self):
+            return self
+
+        def kickoff(self,inputs):
+            if bad is TimeoutError:
+                raise TimeoutError
+            return bad
+
+    monkeypatch.setitem(application[0].state._state,"workflow_classes",{"recipe":Broken})
+    assert signed_in.post("/api/analyze",json=image_payload()).status_code==502
+    assert signed_in.post("/api/analyze",json=image_payload()).status_code==409
+    assert calls==[1] and signed_in.get("/api/credits").json()=={"credits":0}

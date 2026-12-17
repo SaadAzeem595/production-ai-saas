@@ -4,7 +4,9 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from uuid import uuid4
+from uuid import UUID
+from sqlalchemy import text
+from datetime import datetime, timezone, timedelta
 
 import stripe
 from fastapi import HTTPException
@@ -25,8 +27,12 @@ class Offer:
     credits: int
 
 
+def fields(obj):
+    return obj.to_dict() if isinstance(obj, stripe.StripeObject) else obj
+
+
 class Checkout:
-    marker = "nutrition-coach-auth-v1"
+    marker = "nutrition-coach-order-v2"
 
     def __init__(self, sandbox_enabled):
         self.public_origin = os.getenv("APP_PUBLIC_ORIGIN", "").strip()
@@ -36,18 +42,33 @@ class Checkout:
             "pro": Offer(os.getenv("STRIPE_PRICE_PRO_ID", ""), 500, 5),
             "team": Offer(os.getenv("STRIPE_PRICE_TEAM_ID", ""), 2000, 25),
         }
+        self.products = {
+            plan: os.getenv(f"STRIPE_PRODUCT_{plan.upper()}_ID", "")
+            for plan in self.offers
+        }
+        self.secret = os.getenv("STRIPE_WEBHOOK_SECRET", "")
         self.enabled = (
-            sandbox_enabled
+            self.secret.startswith("whsec_")
+            and all(
+                re.fullmatch(r"prod_[A-Za-z0-9]+", p) for p in self.products.values()
+            )
+            and sandbox_enabled
             and is_origin(self.public_origin)
             and self.stripe_key.startswith(("sk_test_", "rk_test_"))
             and re.fullmatch(r"acct_[A-Za-z0-9]+", self.account) is not None
-            and all(re.fullmatch(r"price_[A-Za-z0-9]+", offer.price_id) for offer in self.offers.values())
-            and len({offer.price_id for offer in self.offers.values()}) == len(self.offers)
+            and all(
+                re.fullmatch(r"price_[A-Za-z0-9]+", offer.price_id)
+                for offer in self.offers.values()
+            )
+            and len({offer.price_id for offer in self.offers.values()})
+            == len(self.offers)
         )
         self.client = None
         if self.enabled:
             self.client = stripe.StripeClient(
-                self.stripe_key, max_network_retries=0, http_client=stripe.RequestsClient(timeout=10)
+                self.stripe_key,
+                max_network_retries=0,
+                http_client=stripe.RequestsClient(timeout=10),
             )
         self._account_verified = False
 
@@ -58,97 +79,205 @@ class Checkout:
     def _verify_account(self):
         self.require_enabled()
         if not self._account_verified:
-            account = self.client.v1.accounts.retrieve_current()
+            account = fields(self.client.v1.accounts.retrieve_current())
             if account.get("id") != self.account:
                 raise HTTPException(503, "Checkout is currently unavailable.")
             self._account_verified = True
 
-    def create(self, plan, owner):
+    def create(self, plan, credits, intent):
         if not isinstance(plan, str) or plan not in self.offers:
             raise HTTPException(400, "Choose a valid credit pack.")
         self._verify_account()
         offer = self.offers[plan]
-        price = self.client.v1.prices.retrieve(offer.price_id)
+        price = fields(self.client.v1.prices.retrieve(offer.price_id))
         if (
-            price.get("id") != offer.price_id or price.get("livemode") is not False
-            or price.get("active") is not True or price.get("type") != "one_time"
-            or price.get("currency") != "usd" or price.get("unit_amount") != offer.cents
+            price.get("id") != offer.price_id
+            or price.get("livemode") is not False
+            or price.get("active") is not True
+            or price.get("type") != "one_time"
+            or price.get("currency") != "usd"
+            or price.get("unit_amount") != offer.cents
+            or price.get("product") != self.products[plan]
             or price.get("custom_unit_amount") is not None
         ):
             raise HTTPException(503, "This credit pack is currently unavailable.")
-        checkout = self.client.v1.checkout.sessions.create(
-            {
-                "payment_method_types": ["card"],
-                "mode": "payment",
-                "line_items": [{"price": offer.price_id, "quantity": 1}],
-                "success_url": f"{self.public_origin}/payment-success?session_id={{CHECKOUT_SESSION_ID}}",
-                "cancel_url": f"{self.public_origin}/",
-                "client_reference_id": owner.subject,
-                "metadata": {"source": self.marker, "issuer": owner.issuer, "plan": plan},
-            },
-            options={"idempotency_key": str(uuid4())},
+        credits.identity.provision()
+        with credits.transaction() as db:
+            order = db.execute(
+                text("""
+                SELECT * FROM nutrition_billing.start_order(:i,:p,:a,:x,:y,:c,:n,:o)
+            """),
+                dict(
+                    i=intent,
+                    p=plan,
+                    a=self.account,
+                    x=offer.price_id,
+                    y=self.products[plan],
+                    c=offer.cents,
+                    n=offer.credits,
+                    o=self.public_origin,
+                ),
+            ).one()
+        if (
+            order.plan != plan
+            or order.account != self.account
+            or order.state != "pending"
+            or order.created < datetime.now(timezone.utc) - timedelta(hours=23)
+        ):
+            raise HTTPException(
+                409, "Review the existing order before starting another payment."
+            )
+        key = str(order.id)
+        checkout = fields(
+            self.client.v1.checkout.sessions.create(
+                {
+                    "payment_method_types": ["card"],
+                    "mode": "payment",
+                    "line_items": [{"price": order.price, "quantity": 1}],
+                    "success_url": f"{order.origin}/payment-success?session_id={{CHECKOUT_SESSION_ID}}",
+                    "cancel_url": f"{order.origin}/",
+                    "client_reference_id": key,
+                    "metadata": {"source": self.marker, "order": key, "plan": plan},
+                },
+                options={"idempotency_key": key},
+            )
         )
-        url = checkout.get("url")
-        if not isinstance(url, str) or not url.startswith("https://checkout.stripe.com/"):
+        url, sid = checkout.get("url"), checkout.get("id")
+        if (
+            not isinstance(url, str)
+            or not url.startswith("https://checkout.stripe.com/")
+            or not isinstance(sid, str)
+            or not re.fullmatch(r"cs_test_[A-Za-z0-9]{1,200}", sid)
+        ):
             raise HTTPException(502, "Checkout could not be started.")
+        with credits.transaction() as db:
+            if not db.scalar(
+                text("SELECT nutrition_billing.bind_order(:i,:s)"),
+                dict(i=order.id, s=sid),
+            ):
+                raise HTTPException(409, "Order already bound.")
         return url
 
-    def _paid_offer(self, session, owner):
-        metadata = session.get("metadata") or {}
-        if (
-            session.get("client_reference_id") != owner.subject
-            or metadata.get("issuer") != owner.issuer
-            or metadata.get("source") != self.marker
-            or session.get("livemode") is not False
-            or session.get("mode") != "payment"
-            or session.get("status") != "complete"
-            or session.get("payment_status") != "paid"
-        ):
-            return None
-        plan = metadata.get("plan")
-        offer = self.offers.get(plan) if isinstance(plan, str) else None
-        if offer and session.get("currency") == "usd" and session.get("amount_total") == offer.cents:
-            return offer
-        return None
-
-    def history(self, owner):
-        if not self.enabled:
-            return []
-        self._verify_account()
-        sessions = self.client.v1.checkout.sessions.list({"limit": 50})
-        return [
-            {
-                "amount": offer.cents / 100,
-                "currency": "USD",
-                "status": "complete",
-                "created": session["created"],
-                "credits": offer.credits,
-            }
-            for session in sessions.data
-            if (offer := self._paid_offer(session, owner)) and type(session.get("created")) is int
-        ]
-
-    def confirmed_credits(self, session_id, owner):
-        if not isinstance(session_id, str) or not re.fullmatch(r"cs_test_[A-Za-z0-9]{1,200}", session_id):
-            raise HTTPException(404, "No eligible payment was found.")
-        self._verify_account()
+    def webhook(self, database, raw, signature):
+        self.require_enabled()
+        if database is None:
+            raise HTTPException(503, "Payment receiver unavailable.")
         try:
-            session = self.client.v1.checkout.sessions.retrieve(session_id)
-        except stripe.InvalidRequestError as error:
-            if error.http_status == 404:
-                raise HTTPException(404, "No eligible payment was found.") from None
-            raise
-        offer = self._paid_offer(session, owner)
-        if session.get("id") != session_id or offer is None:
-            raise HTTPException(404, "No eligible payment was found.")
-        lines = self.client.v1.checkout.sessions.line_items.list(session_id, {"limit": 2})
-        if lines.has_more or len(lines.data) != 1:
-            raise HTTPException(404, "No eligible payment was found.")
-        line = lines.data[0]
-        price = line.get("price") or {}
-        if (
-            line.get("quantity") != 1 or line.get("amount_total") != offer.cents
-            or price.get("id") != offer.price_id
+            event = fields(
+                stripe.Webhook.construct_event(
+                    raw, signature, self.secret, tolerance=300
+                )
+            )
+            if (
+                event.get("livemode") is not False
+                or event.get("account")
+                or event.get("context")
+            ):
+                raise ValueError
+            if event.get("type") != "checkout.session.completed":
+                return "ignored"
+            event_id = event["id"]
+            sid = event["data"]["object"]["id"]
+            if not re.fullmatch(
+                r"evt_[A-Za-z0-9]{1,200}", event_id
+            ) or not re.fullmatch(r"cs_test_[A-Za-z0-9]{1,200}", sid):
+                raise ValueError
+        except (
+            stripe.SignatureVerificationError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
         ):
-            raise HTTPException(404, "No eligible payment was found.")
-        return offer.credits
+            raise HTTPException(400, "Invalid webhook.") from None
+        with database.transaction() as db:
+            if db.scalar(
+                text("SELECT nutrition_billing.processed(:a,:e)"),
+                dict(a=self.account, e=event_id),
+            ):
+                logging.getLogger(__name__).info("payment outcome=duplicate_event")
+                return "duplicate_event"
+        return self.reconcile(database, sid, event_id)
+
+    def reconcile(self, database, sid, event_id):
+        self._verify_account()
+        session = fields(
+            self.client.v1.checkout.sessions.retrieve(sid, {"expand": ["line_items"]})
+        )
+        meta = session.get("metadata") or {}
+        try:
+            key = UUID(str(meta.get("order")))
+        except ValueError:
+            key = None
+        with database.transaction() as db:
+            order = db.execute(
+                text("""
+                SELECT * FROM nutrition_billing.orders WHERE account=:a AND id=:i
+            """),
+                dict(a=self.account, i=key),
+            ).one_or_none()
+            outcome = "invalid"
+            if (
+                order
+                and order.sid is None
+                and order.created > datetime.now(timezone.utc) - timedelta(minutes=15)
+            ):
+                raise HTTPException(503, "Checkout binding pending.")
+            if (
+                order
+                and order.sid == sid == session.get("id")
+                and session.get("livemode") is False
+                and session.get("client_reference_id") == str(order.id)
+                and session.get("status") == "expired"
+            ):
+                outcome = "expired"
+            elif order and self.matches(order, session, sid):
+                outcome = (
+                    "paid" if session.get("payment_status") == "paid" else "unpaid"
+                )
+            result = db.scalar(
+                text("""
+                SELECT nutrition_billing.settle(:a,:e,:s,:i,:pi,:result)
+            """),
+                dict(
+                    a=self.account,
+                    e=event_id,
+                    s=sid,
+                    i=key,
+                    pi=session.get("payment_intent") if outcome == "paid" else None,
+                    result=outcome,
+                ),
+            )
+        logging.getLogger(__name__).info("payment outcome=%s", result)
+        return result
+
+    def matches(self, order, session, sid):
+        lines = session.get("line_items") or {}
+        items = lines.get("data") or []
+        if lines.get("has_more") is not False or len(items) != 1:
+            return False
+        line = items[0]
+        price = line.get("price") or {}
+        meta = session["metadata"]
+        return (
+            order.sid == sid == session.get("id")
+            and session.get("client_reference_id") == str(order.id) == meta.get("order")
+            and meta.get("source") == self.marker
+            and meta.get("plan") == order.plan
+            and session.get("livemode") is False
+            and session.get("mode") == "payment"
+            and session.get("status") == "complete"
+            and session.get("currency") == "usd"
+            and session.get("amount_total") == order.cents == line.get("amount_total")
+            and line.get("quantity") == 1
+            and price.get("id") == order.price
+            and price.get("product") == order.product
+            and (
+                session.get("payment_status") != "paid"
+                or bool(
+                    re.fullmatch(
+                        r"pi_[A-Za-z0-9]+", session.get("payment_intent") or ""
+                    )
+                )
+            )
+        )

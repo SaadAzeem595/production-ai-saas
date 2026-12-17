@@ -26,6 +26,7 @@ def postgres_cluster(pytestconfig, tmp_path_factory):
     binary = pytestconfig.getoption("--postgres-bin")
     if binary is None:
         pytest.skip("Pass --postgres-bin to start a disposable localhost PostgreSQL cluster.")
+    binary = binary.resolve()
     directory = tmp_path_factory.mktemp("nutrition-postgres")
     data = directory / "data"
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PG")}
@@ -37,7 +38,7 @@ def postgres_cluster(pytestconfig, tmp_path_factory):
     def run(program, *arguments):
         result = subprocess.run(
             [str((binary / (program + suffix)).resolve()), *map(str, arguments)],
-            cwd=directory, env=env, capture_output=True, timeout=55, shell=False,
+            cwd=directory, env=env, capture_output=True, timeout=150, shell=False,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
         if result.returncode:
@@ -62,6 +63,8 @@ def postgres_cluster(pytestconfig, tmp_path_factory):
     runtime_password = secrets.token_hex(24)
     migrator_password = secrets.token_hex(24)
 
+    role_password = secrets.token_hex(24)
+
     def admin(database="postgres"):
         return psycopg.connect(**admin_settings, dbname=database, autocommit=True)
 
@@ -81,6 +84,8 @@ def postgres_cluster(pytestconfig, tmp_path_factory):
         }}), encoding="utf-8")
         return SimpleNamespace(
             name=name, inventory=inventory,
+            role=lambda login: URL.create("postgresql+psycopg", login, role_password,
+                "127.0.0.1", port, name, query={"sslmode":"disable"}),
             migrator=URL.create("postgresql", MIGRATOR, migrator_password, "127.0.0.1", port, name),
             runtime=URL.create(
                 "postgresql+psycopg", RUNTIME, runtime_password, "127.0.0.1", port, name,
@@ -107,7 +112,8 @@ def postgres_cluster(pytestconfig, tmp_path_factory):
                     pytest.fail("Disposable PostgreSQL did not start. Check the fixture's postgres.log.")
                 time.sleep(0.1)
         with admin() as connection:
-            for name, secret in ((MIGRATOR, migrator_password), (RUNTIME, runtime_password)):
+            for name, secret in ((MIGRATOR, migrator_password), (RUNTIME, runtime_password),
+                                 ("nutrition_operator",role_password),("nutrition_fulfillment",role_password)):
                 connection.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
                     sql.Identifier(name), sql.Literal(secret),
                 ))
@@ -118,8 +124,18 @@ def postgres_cluster(pytestconfig, tmp_path_factory):
     finally:
         if server.poll() is None:
             try:
-                run("pg_ctl", "-D", data, "-w", "-t", 20, "-m", "fast", "stop")
+                run("pg_ctl", "-D", data, "-w", "-t", 120, "-m", "fast", "stop")
             finally:
                 if server.poll() is None:
                     server.terminate()
                 server.wait(timeout=10)
+
+
+@pytest.fixture
+def billing_target(postgres_cluster):
+    from database.migrate import run_migration
+
+    target = postgres_cluster.new_target("billing_" + secrets.token_hex(6))
+    run_migration("upgrade", target.migrator.render_as_string(hide_password=False),
+                  target.inventory, target.name)
+    return target

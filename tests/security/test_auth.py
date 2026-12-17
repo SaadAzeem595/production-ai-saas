@@ -91,13 +91,13 @@ def test_issuer_binding_and_mode_gate(signed_in, application, monkeypatch):
     assert not file.exists()
 
 
-def test_legacy_flat_state_preserves_zero_and_existing_balances(signed_in, application, token):
+def test_json_file_is_no_longer_authoritative(signed_in, application, token):
     _, credit_file = application
     credit_file.write_text('{"user_a":{"credits":0},"user_b":{"credits":7}}', encoding="utf-8")
-    assert signed_in.post("/api/credits/initialize", json={}).json() == {"credits": 0}
+    assert signed_in.post("/api/credits/initialize", json={}).json() == {"credits": 1}
     signed_in.cookies.set("__session", token("user_b"))
-    assert signed_in.get("/api/credits").json() == {"credits": 7}
-    assert signed_in.post("/api/credits/initialize", json={}).json() == {"credits": 7}
+    assert signed_in.get("/api/credits").json() == {"credits": 0}
+    assert signed_in.post("/api/credits/initialize", json={}).json() == {"credits": 1}
 
 
 def test_unsigned_token(http, token):

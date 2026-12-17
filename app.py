@@ -15,8 +15,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
-import credits_manager
-from api_security import RequestLimits, json_body, no_query
+from credits_manager import Credits, intent
+from api_security import RequestLimits, limited_body, json_body, no_query
 from checkout import Checkout
 from database.session import DatabaseUnavailable, database_lifespan
 from server_auth import ClerkVerifier, Principal, authenticated_user
@@ -39,15 +39,8 @@ PUBLIC_GRADIO_ROUTES = {
 clerk_publishable_key = os.getenv("CLERK_PUBLISHABLE_KEY", "")
 sandbox_enabled = (
     os.getenv("APP_ISOLATED_MODE") == "true"
-    and bool(os.getenv("CREDIT_STATE_FILE"))
-    and Path(os.environ["CREDIT_STATE_FILE"]).is_absolute()
-    and Path(os.environ["CREDIT_STATE_FILE"]).resolve() != ROOT / "user_credits.json"
     and clerk_publishable_key.startswith("pk_test_")
 )
-
-# Reload the path after dotenv is loaded. Production-facing reads remain read-only.
-credits_manager.DB_FILE = os.getenv("CREDIT_STATE_FILE") or str(ROOT / "user_credits.json")
-
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=database_lifespan)
 app.state.clerk = ClerkVerifier.from_environment()
@@ -101,13 +94,6 @@ async def database_error(request, error):
     return JSONResponse({"error": str(error)}, status_code=503)
 
 
-def credit_operation(operation, *args):
-    try:
-        return operation(*args)
-    except (OSError, ValueError, KeyError, TypeError):
-        raise HTTPException(503, "Credits are temporarily unavailable.") from None
-
-
 def require_credit_issuer(request):
     if request.app.state.credit_issuer != request.app.state.clerk.issuer:
         raise HTTPException(503, "Credits are currently unavailable.")
@@ -123,7 +109,7 @@ def require_sandbox(request):
 def api_get_credits(request: Request, owner: Principal = Depends(authenticated_user)):
     no_query(request)
     require_credit_issuer(request)
-    return {"credits": credit_operation(credits_manager.get_user_credits, owner.subject)}
+    return {"credits": Credits(request.app, owner).balance()}
 
 
 @app.post("/api/credits/initialize")
@@ -132,14 +118,15 @@ async def api_initialize_credits(request: Request, owner: Principal = Depends(au
     require_sandbox(request)
     await json_body(request, set())
     await run_in_threadpool(require_current_session, request.app, request.cookies.get("__session"), owner)
-    return {"credits": await run_in_threadpool(credit_operation, credits_manager.initialize_credits, owner.subject)}
+    return {"credits": await run_in_threadpool(Credits(request.app, owner).initialize)}
 
 
 @app.get("/api/payment-history")
 def api_payment_history(request: Request, owner: Principal = Depends(authenticated_user)):
     no_query(request)
     request.app.state.limits.check("history", owner.subject, 12)
-    return {"history": request.app.state.checkout.history(owner)}
+    require_credit_issuer(request)
+    return {"history": Credits(request.app, owner).history(payments=True)}
 
 
 @app.get("/create-checkout-session")
@@ -153,7 +140,10 @@ async def create_checkout_session(request: Request, owner: Principal = Depends(a
     request.app.state.limits.check("checkout", owner.subject, 4)
     payload = await json_body(request, {"plan"})
     await run_in_threadpool(require_current_session, request.app, request.cookies.get("__session"), owner)
-    url = await run_in_threadpool(request.app.state.checkout.create, payload["plan"], owner)
+    require_sandbox(request)
+    if request.app.state.fulfillment is None:
+        raise HTTPException(503, "Checkout unavailable.")
+    url = await run_in_threadpool(request.app.state.checkout.create, payload["plan"], Credits(request.app, owner), intent(request))
     return {"url": url}
 
 
@@ -171,15 +161,17 @@ async def confirm_payment(request: Request, owner: Principal = Depends(authentic
     request.app.state.limits.check("confirmation", owner.subject, 8)
     require_sandbox(request)
     payload = await json_body(request, {"session_id"})
-    checkout = request.app.state.checkout
-    count = await run_in_threadpool(checkout.confirmed_credits, payload["session_id"], owner)
-    await run_in_threadpool(
-        require_current_session, request.app, request.cookies.get("__session"), owner
-    )
-    await run_in_threadpool(
-        credit_operation, credits_manager.add_credits_for_session, owner.subject, payload["session_id"], count
-    )
-    return {"status": "confirmed"}
+    return await run_in_threadpool(Credits(request.app, owner).status, payload["session_id"])
+
+
+@app.post("/api/stripe/webhook")
+async def stripe_webhook(request: Request):
+    no_query(request)
+    require_sandbox(request)
+    raw = await limited_body(request, 262144)
+    await run_in_threadpool(request.app.state.checkout.webhook, request.app.state.fulfillment,
+                            raw, request.headers.get("stripe-signature", ""))
+    return {"received": True}
 
 
 @app.get("/ui/secure_browser.js")
@@ -199,7 +191,7 @@ def require_current_session(application, token, owner):
         raise HTTPException(401, "Your session expired. Sign in again.")
 
 
-def analyze_food(application, image_bytes, restrictions, workflow, token, owner):
+def analyze_food(application, image_bytes, restrictions, workflow, token, owner, ref):
     """Private execution path. The HTTP bridge is its only application caller."""
     try:
         with Image.open(BytesIO(image_bytes)) as image:
@@ -217,8 +209,16 @@ def analyze_food(application, image_bytes, restrictions, workflow, token, owner)
         pixels.save(path)
         # Repeat verification before spending in case admission waited for a worker.
         require_current_session(application, token, owner)
-        if not credit_operation(credits_manager.deduct_credit, owner.subject):
-            raise HTTPException(409, "You are out of credits.")
+        credits = Credits(application, owner)
+        fence = credits.reserve(ref, workflow, image_bytes, restrictions)
+        try:
+            require_current_session(application, token, owner)
+        except BaseException:
+            credits.release(ref, fence)
+            raise
+        if not credits.capture(ref, fence):
+            raise HTTPException(409, "Reservation is no longer active.")
+        outcome = "cancelled"
         try:
             classes = getattr(application.state, "workflow_classes", None)
             if classes is None:
@@ -234,10 +234,30 @@ def analyze_food(application, image_bytes, restrictions, workflow, token, owner)
                 "dietary_restrictions": restrictions,
                 "workflow_type": workflow,
             })
+            outcome = "invalid"
             data = extract_crew_output_dict(output)
-            return format_recipe_output(data) if workflow == "recipe" else format_analysis_output(data)
-        except Exception:
+            if not isinstance(data, dict) or not data:
+                raise ValueError
+            if workflow == "recipe":
+                recipes = data.get("recipes",data.get("recipe_suggestions"))
+                if recipes is not None:
+                    if not isinstance(recipes,list) or not all(isinstance(item,dict) for item in recipes):
+                        raise ValueError
+                elif not (data.get("title") or data.get("raw")):
+                    raise ValueError
+            elif not any(field in data for field in ("dish","nutrients","estimated_calories","total_calories")):
+                raise ValueError
+            rendered = format_recipe_output(data) if workflow == "recipe" else format_analysis_output(data)
+            outcome = "success"
+            return rendered
+        except Exception as error:
+            if isinstance(error, TimeoutError):
+                outcome = "timeout"
+            elif outcome != "invalid":
+                outcome = "failed"
             raise HTTPException(502, "The nutrition workflow could not finish.") from None
+        finally:
+            credits.operate(outcome, ref, fence=fence)
 
 
 @app.post("/api/analyze")
@@ -265,7 +285,7 @@ async def submit_analysis(request: Request, owner: Principal = Depends(authentic
         if not image or len(image) > IMAGE_LIMIT:
             raise HTTPException(413, "Choose an image no larger than 5 MB.")
         result = await run_in_threadpool(
-            analyze_food, request.app, image, restrictions, workflow, request.cookies.get("__session"), owner
+            analyze_food, request.app, image, restrictions, workflow, request.cookies.get("__session"), owner, intent(request)
         )
         return {"html": result}
     finally:

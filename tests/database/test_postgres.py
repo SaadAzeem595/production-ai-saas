@@ -176,7 +176,7 @@ def test_migration_repeat_uniqueness_and_browser_grants(postgres_cluster, target
     upgrade(target, "current")
     with postgres_cluster.admin(target.name) as admin:
         assert admin.execute("SELECT version_num FROM nutrition_migrations.alembic_version").fetchone() == (
-            "0001_identity",
+            "0002_billing",
         )
         assert admin.execute("""
             SELECT tablename FROM pg_tables WHERE schemaname = 'nutrition_identity'
@@ -198,7 +198,7 @@ def test_migration_failure_rolls_back_ddl(postgres_cluster, tmp_path, monkeypatc
     scripts = tmp_path / "migrations"
     shutil.copytree(migrate.MIGRATIONS_DIR, scripts, ignore=shutil.ignore_patterns("__pycache__"))
     (scripts / "versions" / "0002_failure.py").write_text(
-        'from alembic import op\nrevision = "0002_failure"\ndown_revision = "0001_identity"\n'
+        'from alembic import op\nrevision = "0003_failure"\ndown_revision = "0002_billing"\n'
         'def upgrade():\n    op.execute("SELECT 1 / 0")\n', encoding="utf-8",
     )
     monkeypatch.setattr(migrate, "MIGRATIONS_DIR", scripts)
@@ -241,7 +241,7 @@ def test_isolated_database_copy_preserves_identity_and_revision(postgres_cluster
         restored.close()
     with postgres_cluster.admin("identity_recovery_copy") as admin:
         assert admin.execute("SELECT version_num FROM nutrition_migrations.alembic_version").fetchone() == (
-            "0001_identity",
+            "0002_billing",
         )
 
 

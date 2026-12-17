@@ -1,6 +1,7 @@
 """Pool ownership, transaction cleanup and safe diagnostics."""
 
 import logging
+import os
 from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from time import monotonic
@@ -13,7 +14,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError, TimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
-from database.settings import runtime_database_url
+from database.settings import parse_database_url, runtime_database_url, DatabaseConfigurationError
 
 logger = logging.getLogger(__name__)
 
@@ -81,19 +82,35 @@ class Database:
         self.engine.dispose()
 
 
-@asynccontextmanager
-async def database_lifespan(app):
-    url = runtime_database_url()
-    database = None if url is None else Database(create_engine(
+def pool(url):
+    return None if url is None else Database(create_engine(
         url, pool_size=2, max_overflow=0, pool_timeout=2, pool_pre_ping=True,
         connect_args={"connect_timeout": 3, "options": "", "gssencmode": "disable"},
         isolation_level="READ COMMITTED",
         hide_parameters=True, echo=False,
     ))
+
+
+@asynccontextmanager
+async def database_lifespan(app):
+    url = runtime_database_url()
+    if url and os.getenv("APP_ISOLATED_MODE")=="true" and url.username.split(".")[0]!="nutrition_identity":
+        raise DatabaseConfigurationError("Restricted runtime database role required.")
+    hook = os.getenv("FULFILLMENT_DATABASE_URL", "").strip()
+    receiver = parse_database_url(hook) if hook else None
+    if receiver and (not url or receiver.username.split(".")[0] != "nutrition_fulfillment"
+                     or (receiver.host,receiver.port,receiver.database) != (url.host,url.port,url.database)):
+        raise DatabaseConfigurationError("Invalid payment receiver database.")
+    database = pool(url)
+    fulfillment = pool(receiver)
     app.state.database = database
+    app.state.fulfillment = fulfillment
     try:
         yield
     finally:
+        app.state.fulfillment = None
+        if fulfillment:
+            await run_in_threadpool(fulfillment.close)
         app.state.database = None
         if database is not None:
             await run_in_threadpool(database.close)

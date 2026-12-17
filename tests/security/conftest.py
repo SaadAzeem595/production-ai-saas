@@ -1,3 +1,4 @@
+from uuid import uuid4
 import time
 from types import SimpleNamespace
 
@@ -15,7 +16,7 @@ BASE_URL = ORIGIN
 
 
 @pytest.fixture(scope="module")
-def source(tmp_path_factory):
+def source(tmp_path_factory, postgres_cluster):
     directory = tmp_path_factory.mktemp("task02")
     with offline_source(directory, current=True) as import_source:
         examples = directory / "examples"
@@ -72,6 +73,9 @@ def stripe_services(modules, monkeypatch):
     monkeypatch.setenv("STRIPE_TEST_ACCOUNT_ID", "acct_synthetic")
     monkeypatch.setenv("STRIPE_PRICE_PRO_ID", "price_pro")
     monkeypatch.setenv("STRIPE_PRICE_TEAM_ID", "price_team")
+    monkeypatch.setenv("STRIPE_PRODUCT_PRO_ID", "prod_pro")
+    monkeypatch.setenv("STRIPE_PRODUCT_TEAM_ID", "prod_team")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_synthetic")
     checkout = modules.checkout.Checkout(True)
     assert checkout.enabled
     from unittest.mock import Mock
@@ -80,18 +84,20 @@ def stripe_services(modules, monkeypatch):
     checkout.client = client
     client.v1.accounts.retrieve_current.return_value = {"id": "acct_synthetic"}
     client.v1.prices.retrieve.side_effect = lambda price: {
-        "id": price, "active": True, "livemode": False, "currency": "usd",
+        "id": price, "product":price.replace("price_", "prod_"), "active": True, "livemode": False, "currency": "usd",
         "type": "one_time", "unit_amount": 500 if price == "price_pro" else 2000,
     }
-    client.v1.checkout.sessions.create.return_value = {"url": "https://checkout.stripe.com/mock"}
+    client.v1.checkout.sessions.create.return_value = {"id":"cs_test_Synthetic","url": "https://checkout.stripe.com/mock"}
     client.v1.checkout.sessions.list.return_value = SimpleNamespace(data=[])
     return checkout, client
 
 
 @pytest.fixture
-def application(modules, clerk, stripe_services, tmp_path, monkeypatch):
+def application(modules, clerk, stripe_services, tmp_path, monkeypatch, billing_target):
     sandbox_file = tmp_path / "credits.json"
-    monkeypatch.setattr(modules.credits, "DB_FILE", str(sandbox_file))
+    monkeypatch.setenv("DATABASE_URL",billing_target.runtime.render_as_string(hide_password=False))
+    monkeypatch.setenv("FULFILLMENT_DATABASE_URL",billing_target.role("nutrition_fulfillment").render_as_string(hide_password=False))
+    monkeypatch.setenv("CREDIT_DIGEST_SECRET", "s"*32)
     app = modules.application.app
     monkeypatch.setitem(app.state._state, "clerk", clerk)
     monkeypatch.setitem(app.state._state, "limits", modules.limits.RequestLimits())
@@ -105,6 +111,7 @@ def application(modules, clerk, stripe_services, tmp_path, monkeypatch):
 def http(application):
     app, _ = application
     with TestClient(app, base_url=BASE_URL) as client:
+        client.headers["Idempotency-Key"]=str(uuid4())
         yield client
 
 

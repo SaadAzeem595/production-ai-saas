@@ -10,15 +10,26 @@ let lastHistory = 0;
 let exampleImage = null;
 let previewUrl = null;
 
+// Retain only opaque intent IDs for uncertain requests in this signed-in page.
+const intents = new Map();
+
 async function accountRequest(url, body) {
+    const operation = url === "/api/analyze" || url === "/create-checkout-session";
+    const key = url + (body?.plan || "");
     const options = {credentials: "same-origin", cache: "no-store", redirect: "error"};
     if (body !== undefined) {
         options.method = "POST";
         options.headers = {"Content-Type": "application/json"};
+        if (operation) {
+            if (!intents.has(key)) intents.set(key, crypto.randomUUID());
+            options.headers["Idempotency-Key"] = intents.get(key);
+        }
         options.body = JSON.stringify(body);
     }
     const response = await fetch(url, options);
     const result = await response.json();
+    if (operation && response.status < 500 && response.status !== 429 &&
+        options.headers["Idempotency-Key"] === intents.get(key)) intents.delete(key);
     if (!response.ok) {
         const message = response.status === 401
             ? "Your session expired. Sign in again before retrying."
@@ -31,6 +42,7 @@ async function accountRequest(url, body) {
 }
 
 function clearPrivateState() {
+    intents.clear();
     const form = coachElement("coach-form");
     if (form) form.reset();
     selectImage(null);
@@ -91,7 +103,7 @@ async function refreshAccount() {
             for (const entry of rows) {
                 const row = table.insertRow();
                 const date = new Date(entry.created * 1000).toLocaleDateString();
-                for (const value of [date, `${entry.amount.toFixed(2)} ${entry.currency}`, entry.status, entry.credits]) {
+                for (const value of [date, `${Number(entry.amount).toFixed(2)} ${entry.currency}`, entry.status, entry.credits]) {
                     row.insertCell().textContent = value;
                 }
             }

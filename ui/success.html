@@ -16,7 +16,7 @@
 <main>
     <h1>Payment status</h1>
     <p id="payment-status" role="status">Open your payment dashboard to review your account. If credits are missing, contact support.</p>
-    <button id="confirm-payment" hidden>Confirm test payment</button>
+    <button id="confirm-payment" hidden>Refresh payment status</button>
     <p id="payment-sign-in" hidden><a href="/" target="_blank" rel="noopener noreferrer">Open sign-in in a new tab</a></p>
     <p><a href="/">Return to AI Saad</a></p>
 </main>
@@ -28,6 +28,7 @@
     const status = document.getElementById("payment-status");
     const signIn = document.getElementById("payment-sign-in");
     if (!reference || !/^cs_test_[A-Za-z0-9]{1,200}$/.test(reference)) button.hidden = true;
+    let attempts = 0;
     button.addEventListener("click", async () => {
         if (button.hidden || button.disabled) return;
         button.disabled = true;
@@ -42,8 +43,16 @@
                 body: JSON.stringify({session_id: reference})
             });
             if (response.ok) {
-                status.textContent = "Test payment confirmed. Check your credit balance in the dashboard.";
-                button.hidden = true;
+                const {status: state} = await response.json();
+                if (state === "fulfilled") {
+                    status.textContent = "Payment confirmed. Your credits are available.";
+                    button.hidden = true;
+                } else if (state === "pending") {
+                    status.textContent = "Payment pending. Check again before making another purchase.";
+                    if (++attempts < 6) setTimeout(() => button.click(), 1500 * attempts);
+                } else {
+                    status.textContent = "Payment needs review. Contact support before paying again.";
+                }
             } else if (response.status === 401) {
                 status.textContent = "Sign in with the account that started Checkout in the new tab, then retry confirmation here.";
                 signIn.hidden = false;
@@ -56,6 +65,7 @@
             button.disabled = false;
         }
     });
+    if (!button.hidden) button.click();
 })();
 </script>
 </body>
