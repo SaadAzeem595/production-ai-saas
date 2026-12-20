@@ -18,6 +18,7 @@ from src.tools import (
     DietaryFilterTool,
     NutrientAnalysisTool,
     generate,
+    conflicts,
 )
 from src.providers import Failure
 
@@ -83,7 +84,9 @@ class NourishBotRecipeCrew(BaseNourishBotCrew):
         items = FilterIngredientsTool.filter_ingredients(food)
         # There is no verified ingredient/allergen database in this milestone.
         if re.search(
-            r"\b(?:allerg\w*|anaphyla\w*|celiac|coeliac)\b", self.dietary, re.I
+            r"\b(?:allerg\w*|anaphyla\w*|celiac|coeliac|intoleran\w*|cross[- ]contamination|traces? of)\b",
+            self.dietary,
+            re.I,
         ):
             return terminal(
                 self.ctx,
@@ -103,7 +106,11 @@ class NourishBotRecipeCrew(BaseNourishBotCrew):
                 unresolved=[],
                 warnings=[],
             )
-        if decision.unresolved or not decision.allowed:
+        if (
+            decision.unresolved
+            or not decision.allowed
+            or conflicts(items, decision, self.dietary)
+        ):
             return terminal(
                 self.ctx,
                 self.ref,

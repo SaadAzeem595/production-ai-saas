@@ -1,5 +1,6 @@
 """Single-attempt transports and provider-independent response normalization."""
 
+import json
 import os
 import re
 import time
@@ -15,6 +16,7 @@ from src.contracts import Closed, Name, ProviderError, decode
 
 class Failure(Exception):
     def __init__(self, category, status=None, delay=None):
+        self.reason = None
         self.error = ProviderError(
             category=category,
             status=status,
@@ -54,8 +56,9 @@ class Reply:
     value: str | dict | list[ToolCall]
 
 
-def normalize(response):
+def normalize(response, provider=None):
     choices = field(response, "choices")
+    choice = None
     if choices is not None:
         if not isinstance(choices, (list, tuple)) or not choices:
             raise Failure("empty")
@@ -69,10 +72,20 @@ def normalize(response):
         raise Failure("refusal")
     if finish in ("length", "max_tokens"):
         raise Failure("malformed")
+    if (
+        finish not in (None, "stop", "tool_calls", "function_call")
+        or field(response, "error")
+        or field(choice, "error")
+        or field(message, "error")
+        or field(response, "done") is False
+    ):
+        raise Failure("protocol")
     if message is None:
         raise Failure("empty")
     content = field(message, "content")
     calls = field(message, "tool_calls")
+    if calls is not None and not isinstance(calls, (list, tuple)):
+        raise Failure("protocol")
     if isinstance(content, list):
         if any(field(block, "type") == "refusal" for block in content):
             raise Failure("refusal")
@@ -85,8 +98,8 @@ def normalize(response):
         content = "".join(field(b, "text") for b in content)
     if calls:
         if (
-            not isinstance(calls, (list, tuple))
-            or len(calls) > 4
+            len(calls) > 4
+            or field(message, "parsed") is not None
             or (
                 content is not None
                 and (not isinstance(content, str) or content.strip())
@@ -95,13 +108,17 @@ def normalize(response):
             raise Failure("protocol")
         try:
             parsed = []
-            for call in calls:
+            for index, call in enumerate(calls):
+                call_id = field(call, "id")
+                if call_id is None and provider == "ollama" and choices is None:
+                    # Correlation only. No authority to dispatch a tool.
+                    call_id = f"local-{index}"
                 fn = field(call, "function")
                 if field(call, "type", "function") != "function":
                     raise ValueError
                 parsed.append(
                     ToolCall(
-                        id=field(call, "id"),
+                        id=call_id,
                         name=field(fn, "name"),
                         arguments=decode(field(fn, "arguments")),
                     )
@@ -113,22 +130,33 @@ def normalize(response):
             raise Failure("protocol") from None
     if finish in ("tool_calls", "function_call") or field(message, "function_call"):
         raise Failure("protocol")
+    if isinstance(content, str) and re.match(
+        r"^(?:sorry[, ]*|i(?:'m| am) sorry[, ]*)?(?:i (?:cannot|can't|am unable to)|i must decline)\b",
+        content.strip(),
+        re.IGNORECASE,
+    ):
+        raise Failure("refusal")
     structured = field(message, "parsed")
     if structured is not None:
-        content = (
+        parsed = (
             structured.model_dump(mode="json")
             if hasattr(structured, "model_dump")
             else structured
         )
+        try:
+            if not isinstance(parsed, dict) or (
+                content is not None
+                and content != ""
+                and json.dumps(decode(content), sort_keys=True)
+                != json.dumps(decode(parsed), sort_keys=True)
+            ):
+                raise Failure("protocol")
+        except (ValueError, TypeError, RecursionError):
+            raise Failure("protocol") from None
+        content = parsed
     if isinstance(content, dict):
         return Reply("structured", content)
     if isinstance(content, str) and content.strip():
-        if re.match(
-            r"^(?:sorry[, ]*|i(?:'m| am) sorry[, ]*)?(?:i (?:cannot|can't|am unable to)|i must decline)\b",
-            content.strip(),
-            re.IGNORECASE,
-        ):
-            raise Failure("refusal")
         return Reply("text", content.strip())
     if content is None or isinstance(content, str):
         raise Failure("empty")
@@ -163,6 +191,10 @@ def translate(error):
         kind = "authentication"
     elif status == 403:
         kind = "permission"
+    elif code in ("model_not_found", "model_decommissioned", "model_not_available"):
+        failure = Failure("invalid_request", status)
+        failure.reason = "model_unavailable"
+        return failure
     elif status == 429 or name == "RateLimitError":
         kind = "rate"
     elif (
@@ -215,6 +247,10 @@ class Route:
     vision: bool
     alternate: str | None = None
     schema: type[Closed] | None = None
+
+
+def native_schema(provider, model):
+    return f"{provider}:{model}" in os.getenv("AI_NATIVE_SCHEMA_MODELS", "").split(",")
 
 
 def configured(vision):
@@ -284,7 +320,9 @@ def configured(vision):
             or None
         )
         if alt and (
-            alt == model or alt not in ALTERNATES.get((provider, vision), set())
+            alt == model
+            or alt not in ALTERNATES.get((provider, vision), set())
+            or (native_schema(provider, model) and not native_schema(provider, alt))
         ):
             raise Failure("configuration")
     return Route(provider, model, vision, alt)
@@ -294,9 +332,7 @@ def transport(route, system, data, image, timeout):
     provider = route.provider
     if route.vision != bool(image):
         raise Failure("configuration")
-    native = f"{provider}:{route.model}" in os.getenv(
-        "AI_NATIVE_SCHEMA_MODELS", ""
-    ).split(",")
+    native = native_schema(provider, route.model)
     schema = route.schema.model_json_schema() if native and route.schema else None
     user = {"role": "user", "content": data}
     messages = [{"role": "system", "content": system}, user]

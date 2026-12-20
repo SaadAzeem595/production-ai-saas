@@ -34,6 +34,10 @@ See [observed defaults](../../specs/005-structured-outputs/assessment.md) for ex
 
 ## Diagnostics
 
+An explicit upstream model_not_found, model_decommissioned or model_not_available code has the internal reason model_unavailable under invalid_request. An unqualified 404 remains invalid_request. Both are permanent for the current request. Verify model availability and regional access before changing configuration. Never retry an authentication or policy denial through an alternate.
+
+When a primary is listed in AI_NATIVE_SCHEMA_MODELS, its fallback must also be listed for the same provider. Configuration fails before reservation on mismatch. Only mark routes after separate capability verification. The allowlist records operator intent and cannot prove remote support. Deadline checks include stage and final envelope validation. A timed-out operation after capture remains charged once.
+
 Use trace to join ai_attempt and ai_terminal structured log records. Retain only allowlisted route metadata, stage, agent/tool, prompt and schema revisions, outcome, timing and known usage counts. Treat unknown resolved models, cost and cached tokens as missing. The terminal event reports the Task 04 execution result, not a refund decision. Compare unresolved operations with the restricted billing reconciliation view. Do not enable verbose SDK logging or retain HTTP bodies.
 
 | Category | Operator response |
@@ -49,3 +53,12 @@ Use trace to join ai_attempt and ai_terminal structured log records. Retain only
 Verify on an isolated deployment with approved synthetic fixtures and a mock gateway. Test a valid analysis, a recipe with and without filtering, no food, uncertainty, missing nutrition, incompatible constraints, timeout and a duplicated operation key. Check both formats, HTML escaping, badges, no stale result after logout, owner isolation and one committed debit per captured intent. Confirm invalid inputs do not charge. Exercise a compatible fallback only on an authorized route. Inspect redacted metadata and compare network call counts with configured limits.
 
 Obtain separate approval for hosted or paid trials. Test real model schema support and cost controls before opting in. If a route fails, disable it or return to the secured Task 04-compatible application after review. Keep PostgreSQL authoritative. Never restore JSON billing or expose V1 as an application fallback.
+
+
+## Admission and settlement recovery
+
+The application leases provider capacity before reservation. Busy admission returns HTTP 503 without charge. A lease covers successive workflow attempts and is released only once the last submitted future has completed. Requests with an expired execution deadline before capture release the hold. Capture remains the start of billable execution.
+
+The terminal status returned by the ledger must match the intended status. A conflict or lost acknowledgement after capture returns a safe 503 and emits ai_reconciliation with a trace and expected outcome. The response deliberately omits X-AI-Terminal so the browser retains the same intent. Inspect the owner-scoped reservation and ledger using authorized reconciliation procedures. A duplicate request with the same intent must not re-run the workflow. Never mint a replacement operation ID or issue a compensating debit to resolve ambiguity. A missing acknowledgement can follow a successful commit.
+
+Provider reply normalization rejects explicit errors and incomplete states, unknown finish reasons, and contradictory parsed and raw payloads. Refusal signals take precedence over parsed data. Ollama tool turns without IDs receive turn-local identifiers for normalization only. No workflow grants model-directed execution.

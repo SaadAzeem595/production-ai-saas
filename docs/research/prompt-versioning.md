@@ -6,6 +6,10 @@ The V2 controller assigns independent recognition, analysis, diet and recipe ver
 
 ## Evaluation inputs
 
+Use `evaluation.structured.observation(terminal, attempts, mode)` for a single ordered execution. Join events by trace before calling it. Mismatched trace, workflow or schema raises an error. The returned aggregate input drops identifiers and retains only selected metrics. Preserve model and prompt versions in the separate run manifest. The caller is responsible for complete, deduplicated attempt lists.
+
+`cache_hit_rate` counts positive reports among attempts reporting cached tokens. `cached_input_share` divides cached tokens by total input tokens for paired reports with cached counts no greater than input counts. Missing coverage or a zero denominator yields null. Neither metric establishes dollar savings.
+
 evaluation/structured.py summarize accepts redacted observations for one workflow, schema version and run mode at a time. Join events by the server trace, attach ordered attempts and explicitly label the mode mock, replay or observation. Reject mixed groups. Supply terminal outcome, retries, fallback count, duration_ms and attempts. Each attempt includes the normalized outcome and optional input_tokens, output_tokens, cached_tokens and estimated_cost_usd. Add costs only with an approved source and documented rates. No credentials or raw samples belong in observations.
 
 - Validity and failure rates use classified candidates. Empty, malformed and protocol failures are included. Transport errors are separate. A locally valid stage does not prove the terminal result was useful or nutritionally correct.

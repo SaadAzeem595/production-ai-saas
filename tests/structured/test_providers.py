@@ -12,6 +12,7 @@ from src.execution import Execution
 
 @pytest.fixture(autouse=True)
 def local_only(monkeypatch):
+    monkeypatch.delenv("AI_NATIVE_SCHEMA_MODELS", raising=False)
     for key in (
         "OLLAMA_HOST",
         "OLLAMA_MODEL",
@@ -48,6 +49,11 @@ def ok():
         message(5),
         message([{"type": "unknown"}]),
         message(tool_calls=[{}]),
+        message("{}", tool_calls={}),
+        message(
+            parsed={},
+            tool_calls=[dict(id="1", function=dict(name="x", arguments="{}"))],
+        ),
     ],
 )
 def test_bad_content(raw):
@@ -233,6 +239,26 @@ def test_observations():
         summarize([row, dict(row, mode="observation")])
 
 
+def test_joined_cache_coverage():
+    from evaluation.structured import observation
+
+    common = dict(trace="test", workflow="recipe", schema_version=VERSION)
+    terminal = dict(**common, outcome="SUCCESS", retries=0, fallback=0, duration_ms=10)
+    attempt = dict(**common, outcome="valid", input_tokens=10, private="discard")
+    row = observation(
+        terminal,
+        [dict(attempt, cached_tokens=4), dict(attempt, cached_tokens=0), attempt],
+        "mock",
+    )
+    assert "private" not in str(row) and "trace" not in row
+    result = summarize([row])
+    assert result["cache_hit_rate"] == 0.5
+    assert result["cached_input_share"] == 0.2
+    assert summarize([])["cache_hit_rate"] is None
+    with pytest.raises(ValueError):
+        observation(terminal, [dict(attempt, trace="other")], "mock")
+
+
 def test_conversational_refusal_never_retries():
     calls = []
     with pytest.raises(Failure) as error:
@@ -246,6 +272,66 @@ def test_workflow_cannot_request_other_stage():
     )
     with pytest.raises(Failure):
         context.ask("recognition", FoodRecognitionResult, {}, "fixture")
+
+
+def test_stage_schema_precedes_transport():
+    from src.contracts import RecipeResult
+
+    ctx = Execution("recipe", send=lambda *a: pytest.fail("unexpected dispatch"))
+    with pytest.raises(Failure):
+        ctx.ask("recognition", RecipeResult, {}, "fixture")
+    assert ctx.remaining == 5
+
+
+def test_native_fallback_preflight(monkeypatch):
+    monkeypatch.setenv("AI_VISION_FALLBACK_MODEL", "llava")
+    primary = "ollama:llama3.2-vision"
+    monkeypatch.setenv("AI_NATIVE_SCHEMA_MODELS", primary)
+    with pytest.raises(Failure) as caught:
+        configured(True)
+    assert caught.value.error.category == "configuration"
+    monkeypatch.setenv("AI_NATIVE_SCHEMA_MODELS", primary + ",ollama:llava")
+    assert configured(True).alternate == "llava"
+
+
+def test_model_error_is_permanent():
+    error = http(404)
+    error.code = "model_not_found"
+    failure = translate(error)
+    assert failure.reason == "model_unavailable"
+    assert failure.outcome == "PROVIDER_ERROR" and not failure.error.retryable
+
+
+@pytest.mark.parametrize("argument", ["NaN", "Infinity", "1e999"])
+def test_nonfinite_tool_arguments(argument):
+    call = dict(
+        id="1", function=dict(name="lookup", arguments='{"n":' + argument + "}")
+    )
+    with pytest.raises(Failure) as caught:
+        normalize(message(tool_calls=[call]))
+    assert caught.value.error.category == "protocol"
+
+
+def test_tool_turn_has_no_dispatch_authority():
+    calls = []
+    call = dict(id="1", function=dict(name="lookup", arguments="{}"))
+    with pytest.raises(Failure) as caught:
+        execute([message(tool_calls=[call])], calls, [])
+    assert caught.value.error.category == "protocol" and len(calls) == 1
+
+
+def test_deadline_includes_validation():
+    ticks = iter([0, 1, 2, 91])
+    with pytest.raises(Failure) as caught:
+        execute([ok()], [], [], lambda: next(ticks, 91))
+    assert caught.value.outcome == "TIMEOUT"
+
+
+def test_retry_after_http_date(monkeypatch):
+    monkeypatch.setattr("src.providers.time.time", lambda: 0)
+    waits = []
+    execute([http(429, "Thu, 01 Jan 1970 00:00:05 GMT"), ok()], [], waits)
+    assert waits == [5]
 
 
 def test_overall_deadline_discards_late_reply():
@@ -292,3 +378,101 @@ def test_optional_native_schema_and_sdk_controls(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(completion=complete))
     assert transport(route, "", "", "fixture", 3) == ok()
+
+
+@pytest.mark.parametrize("finish", ["error", "unknown", "cancelled"])
+def test_failed_finish_never_uses_payload(finish):
+    raw = ok()
+    raw["choices"][0]["finish_reason"] = finish
+    with pytest.raises(Failure, match="protocol"):
+        normalize(raw)
+
+
+def test_parsed_content_cannot_override_refusal_or_conflict():
+    with pytest.raises(Failure, match="refusal"):
+        normalize(message("I cannot help with that.", parsed={"ok": True}))
+    with pytest.raises(Failure, match="protocol"):
+        normalize(message('{"a":1}', parsed={"a": True}))
+    assert normalize(message('{"a":1}', parsed={"a": 1})).kind == "structured"
+
+
+def test_ollama_local_calls_only():
+    fn = dict(function=dict(name="lookup", arguments={"index": 1}))
+    raw = {"message": {"content": None, "tool_calls": [fn, fn]}}
+    reply = normalize(raw, "ollama")
+    assert reply.kind == "calls" and len({c.id for c in reply.value}) == 2
+    with pytest.raises(Failure, match="protocol"):
+        normalize(message(tool_calls=[fn]), "openrouter")
+
+
+def test_litellm_single_http_attempt(tmp_path, monkeypatch):
+    # Real SDK and serializer, synthetic HTTP responses. No external sockets.
+    import httpx
+    import tiktoken
+    from unittest.mock import MagicMock
+    from evaluation.baseline_source import offline_source
+
+    with offline_source(tmp_path, current=True) as load:
+        # No tokenizer assets are fetched. The SDK itself, including retry
+        # and provider dispatch logic, runs unchanged.
+        monkeypatch.setattr(tiktoken, "get_encoding", MagicMock())
+        monkeypatch.setattr(tiktoken, "encoding_for_model", MagicMock())
+        providers = load("src.providers")
+        monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+        route = providers.configured(False)
+        calls = []
+
+        def respond(self, request, **kwargs):
+            calls.append(request.url.host)
+            if reason == "timeout":
+                raise httpx.ReadTimeout("fixture", request=request)
+            return httpx.Response(
+                reason,
+                request=request,
+                json={
+                    "error": {"message": "fixture", "code": reason, "type": "fixture"}
+                },
+            )
+
+        monkeypatch.setattr(httpx.Client, "send", respond)
+        for reason in (429, 503, "timeout"):
+            calls.clear()
+            with pytest.raises(Exception) as caught:
+                providers.transport(route, "fixture", "{}", None, 2)
+            assert calls == ["openrouter.ai"]
+            assert (
+                providers.translate(caught.value).error.category
+                == {429: "rate", 503: "unavailable", "timeout": "timeout"}[reason]
+            )
+
+
+def test_choice_error_cannot_return_success():
+    raw = ok()
+    raw["choices"][0]["error"] = {"code": "fixture"}
+    with pytest.raises(Failure, match="protocol"):
+        normalize(raw)
+
+
+def test_capacity_recovers_only_when_late_worker_finishes(monkeypatch):
+    from threading import BoundedSemaphore, Event
+    from src import execution
+
+    slots = BoundedSemaphore(1)
+    monkeypatch.setattr(execution, "SLOTS", slots)
+    started, stop = Event(), Event()
+
+    def blocked():
+        started.set()
+        stop.wait(5)
+
+    try:
+        with pytest.raises(Failure, match="timeout"):
+            execution.bounded(blocked, 0.2)
+        assert started.is_set()
+        with pytest.raises(Failure, match="budget"):
+            execution.bounded(lambda: None, 1)
+    finally:
+        stop.set()
+    assert slots.acquire(timeout=2)
+    slots.release()
+    assert execution.bounded(lambda: 42, 1) == 42

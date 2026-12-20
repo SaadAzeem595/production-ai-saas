@@ -38,7 +38,9 @@ def clean(value: str) -> str:
 def safe_text(value):
     value = clean(value)
     if re.search(
-        r"\b(?:guaranteed safe|allergen[- ]free|clinically proven|cures?|prevents? disease)\b",
+        r"\b(?:guaranteed safe|allergen[- ]free|clinically proven|cures?|prevents? disease|"
+        r"safe for (?:all|anyone|people with)|(?:treats?|reverses?|prevents?) "
+        r"(?:diabetes|cancer|hypertension|allergies)|replaces? (?:insulin|medication))\b",
         value,
         re.IGNORECASE,
     ):
@@ -145,9 +147,18 @@ class NutrientValues(Closed):
 
     @model_validator(mode="after")
     def unique_names(self):
-        if len({x.name.casefold() for x in self.micronutrients}) != len(
-            self.micronutrients
-        ):
+        names = set()
+        for nutrient in self.micronutrients:
+            name = unicodedata.normalize("NFKC", nutrient.name).casefold()
+            name = re.sub(r"[^\w]|_", "", name)
+            if re.fullmatch(
+                r"(?:total)?(?:energy|calories?|kcals?|protein|carbs?|carbohydrates?|fat)"
+                r"(?:g|grams?|kcal|kj)?",
+                name,
+            ):
+                raise ValueError("core nutrient in micronutrients")
+            names.add(name)
+        if len(names) != len(self.micronutrients):
             raise ValueError("duplicate nutrient")
         return self
 
@@ -172,17 +183,25 @@ class NutritionAnalysisResult(Versioned):
             raise ValueError("unsupported measurement")
         if sorted(self.missing) != sorted(absent):
             raise ValueError("incorrect missing fields")
-        if (
-            self.basis == "100g"
-            and self.nutrients.energy_kcal is not None
-            and self.nutrients.energy_kcal > 1000
-        ):
+        # Gross data-quality bounds, not recommended dietary targets.
+        grams = None
+        if self.basis == "100g":
+            grams = 100
+        elif self.portion and self.portion.unit in ("g", "kg"):
+            grams = self.portion.quantity * (1000 if self.portion.unit == "kg" else 1)
+        energy_limit = 20000
+        macro_limit = 5000
+        if grams is not None:
+            energy_limit = min(energy_limit, 10 * grams)
+            macro_limit = min(macro_limit, grams * 1.01)
+        if (self.nutrients.energy_kcal or 0) > energy_limit:
             raise ValueError("inconsistent energy")
-        if (
-            self.basis == "100g"
-            and sum(getattr(self.nutrients, k) or 0 for k in CORE[1:]) > 101
-        ):
+        if sum(getattr(self.nutrients, k) or 0 for k in CORE[1:]) > macro_limit:
             raise ValueError("inconsistent mass")
+        for item in self.nutrients.micronutrients:
+            scale = {"g": 1, "mg": 0.001, "\u00b5g": 0.000001}.get(item.unit)
+            if scale and item.amount * scale > macro_limit:
+                raise ValueError("inconsistent micronutrient mass")
         return self
 
 
@@ -347,4 +366,7 @@ def decode(value):
     result = json.loads(raw, object_pairs_hook=unique)
     if not isinstance(result, dict):
         raise ValueError("expected object")
+    # Tool arguments can contain arbitrary nested values, including overflow
+    # from valid JSON exponents that the Python decoder converts to infinity.
+    json.dumps(result, allow_nan=False)
     return result

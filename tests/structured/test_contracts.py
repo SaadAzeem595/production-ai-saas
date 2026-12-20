@@ -202,6 +202,27 @@ def test_invalid_tool_inputs():
         ).check_partition(2)
 
 
+def test_bad_intermediate_cannot_reach_recipe():
+    from src.tools import DietaryFilterTool, generate
+    from src.contracts import IngredientExtractionResult
+    from src.providers import Failure
+
+    items = IngredientExtractionResult(schema_version=VERSION, ingredients=["rice"])
+
+    class Malformed:
+        def ask(self, stage, schema, payload):
+            assert stage == "diet"
+            return {"allowed": [0], "execute": "untrusted"}
+
+    with pytest.raises(ValidationError):
+        DietaryFilterTool.filter_based_on_restrictions(Malformed(), items, "vegan")
+    decision = DietaryConstraintResult(
+        schema_version=VERSION, allowed=[0], excluded=[], unresolved=[], warnings=[]
+    )
+    with pytest.raises(Failure):
+        generate(Malformed(), items, decision, {"override": True})
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -306,3 +327,71 @@ def test_unverified_health_claims():
         NutritionAnalysisResult.model_validate(
             dict(nutrition(), description="guaranteed safe")
         )
+
+
+@pytest.mark.parametrize(
+    "basis,unit,amount,key,value",
+    [
+        ("pictured_portion", "g", 1, "energy_kcal", 999999),
+        ("serving", "kg", 0.1, "protein_g", 110),
+        ("serving", "piece", 1, "energy_kcal", 999999),
+        ("100g", "g", 500, "protein_g", 102),
+    ],
+)
+def test_portion_limits(basis, unit, amount, key, value):
+    data = nutrition()
+    data.update(
+        basis=basis,
+        portion=dict(quantity=amount, unit=unit, source="estimated"),
+        missing=["fat_g"],
+    )
+    data["nutrients"][key] = value
+    with pytest.raises(ValidationError):
+        NutritionAnalysisResult.model_validate(data)
+
+
+@pytest.mark.parametrize("name", ["Protein", "total fat", "Energy (kcal)", "carbs_g"])
+def test_reserved_nutrient(name):
+    data = nutrition()
+    data["nutrients"]["micronutrients"] = [dict(name=name, unit="g", amount=2)]
+    with pytest.raises(ValidationError):
+        NutritionAnalysisResult.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    "step", ["Add whey.", "Mix in butter.", "Add salt.", "Fold in MILK."]
+)
+def test_undeclared_recipe_items(step):
+    from src.tools import check_instructions
+
+    data = recipe()
+    data["recipes"][0]["steps"] = [step]
+    with pytest.raises(Failure):
+        check_instructions(RecipeResult.model_validate(data).recipes[0], ["milk"])
+
+
+def test_diet_decision_cannot_override_explicit_exclusion():
+    from src.tools import conflicts, FilterIngredientsTool
+
+    items = FilterIngredientsTool.filter_ingredients(food())
+    decision = DietaryConstraintResult(
+        schema_version=VERSION, allowed=[0, 1], excluded=[], unresolved=[], warnings=[]
+    )
+    for preference in ("avoid milk", "dairy-free", "vegan"):
+        assert conflicts(items, decision, preference)
+
+
+@pytest.mark.parametrize(
+    "label,preference",
+    [("whey", "avoid milk"), ("tomato", "no tomato"), ("groundnut", "peanut-free")],
+)
+def test_explicit_exclusion_aliases(label, preference):
+    from src.tools import conflicts, FilterIngredientsTool
+
+    data = food()
+    data["items"][0]["label"] = label
+    items = FilterIngredientsTool.filter_ingredients(data)
+    decision = DietaryConstraintResult(
+        schema_version=VERSION, allowed=[0], excluded=[1], unresolved=[], warnings=[]
+    )
+    assert conflicts(items, decision, preference)

@@ -19,7 +19,8 @@ from starlette.concurrency import run_in_threadpool
 from credits_manager import Credits, intent
 from src.contracts import MEDIA, AIResponseEnvelope, VERSION, clean
 from src.crew import NourishBotAnalysisCrew, NourishBotRecipeCrew, terminal, validated_output
-from src.execution import Execution
+from contextlib import ExitStack
+from src.execution import Execution, capacity
 from src.providers import Failure
 from ui.structured import MESSAGES, render
 from api_security import RequestLimits, limited_body, json_body, no_query
@@ -223,46 +224,65 @@ def analyze_food(application, image_bytes, restrictions, workflow, token, owner,
             execution = Execution(workflow, bool(restrictions.strip()))
         except (Failure, ValueError):
             raise HTTPException(503, "Analysis configuration unavailable. No credit used.") from None
-        credits = Credits(application, owner)
-        fence = credits.reserve(ref, workflow, image_bytes, restrictions)
-        try:
-            require_current_session(application, token, owner)
-        except BaseException:
-            credits.release(ref, fence)
-            raise
-        if not credits.capture(ref, fence):
-            raise HTTPException(409, "Reservation is no longer active.")
-        outcome = "cancelled"
-        try:
-            classes = getattr(application.state, "workflow_classes",
-                              {"analysis": NourishBotAnalysisCrew, "recipe": NourishBotRecipeCrew})
-            runner = classes[workflow](image_data=str(path), execution=execution, operation_id=ref,
-                                       dietary_restrictions=restrictions)
-            output = runner.crew().kickoff(inputs={
-                "uploaded_image": str(path), "dietary_restrictions": restrictions, "workflow_type": workflow,
-            })
-            result = validated_output(output)
-            if (result.workflow, result.operation_id, result.trace) != (workflow, ref, execution.trace):
-                raise Failure("protocol")
-        except Failure as error:
-            result = terminal(execution, ref, error.outcome)
-        except TimeoutError:
-            result = terminal(execution, ref, "TIMEOUT")
-        except (ValueError, TypeError):
-            result = terminal(execution, ref, "INVALID_OUTPUT")
-        except Exception:
-            result = terminal(execution, ref, "INTERNAL_ERROR")
-        except BaseException:
-            credits.operate(outcome, ref, fence=fence)
-            raise
-        outcome = SETTLEMENT.get(result.outcome, "success")
-        credits.operate(outcome, ref, fence=fence)
-        logger.info("ai_terminal %s", json.dumps({
-            "trace": str(execution.trace), "workflow": workflow, "schema_version": result.schema_version,
-            "outcome": result.outcome, "settlement": outcome, "retries": execution.retries,
-            "fallback": execution.fallbacks, "duration_ms": int((time.monotonic()-execution.start)*1000)
-        }))
-        return result
+        with ExitStack() as stack:
+            try:
+                execution.submit = stack.enter_context(capacity())
+            except Failure:
+                raise HTTPException(503, "Analysis capacity unavailable. No credit used.") from None
+            credits = Credits(application, owner)
+            fence = credits.reserve(ref, workflow, image_bytes, restrictions)
+            try:
+                require_current_session(application, token, owner)
+                if execution.clock() >= execution.deadline:
+                    raise HTTPException(503, "Analysis timed out before execution. No credit used.")
+            except BaseException:
+                credits.release(ref, fence)
+                raise
+            if not credits.capture(ref, fence):
+                raise HTTPException(409, "Reservation is no longer active.")
+            outcome = "cancelled"
+            try:
+                classes = getattr(application.state, "workflow_classes",
+                                  {"analysis": NourishBotAnalysisCrew, "recipe": NourishBotRecipeCrew})
+                runner = classes[workflow](image_data=str(path), execution=execution, operation_id=ref,
+                                           dietary_restrictions=restrictions)
+                output = runner.crew().kickoff(inputs={
+                    "uploaded_image": str(path), "dietary_restrictions": restrictions, "workflow_type": workflow,
+                })
+                result = validated_output(output)
+                if result.outcome == "INVALID_INPUT":
+                    # Only preflight may report a no-charge input error.
+                    raise Failure("protocol")
+                if (result.workflow, result.operation_id, result.trace) != (workflow, ref, execution.trace):
+                    raise Failure("protocol")
+                if execution.clock() >= execution.deadline:
+                    raise Failure("timeout")
+            except Failure as error:
+                result = terminal(execution, ref, error.outcome)
+            except TimeoutError:
+                result = terminal(execution, ref, "TIMEOUT")
+            except (ValueError, TypeError):
+                result = terminal(execution, ref, "INVALID_OUTPUT")
+            except Exception:
+                result = terminal(execution, ref, "INTERNAL_ERROR")
+            except BaseException:
+                credits.operate(outcome, ref, fence=fence)
+                raise
+            outcome = SETTLEMENT.get(result.outcome, "success")
+            try:
+                confirmed = credits.operate(outcome, ref, fence=fence)
+            except Exception:
+                confirmed = None
+            if confirmed != outcome:
+                logger.error("ai_reconciliation trace=%s expected=%s settlement=unconfirmed",
+                             execution.trace, outcome)
+                raise HTTPException(503, "One credit used. Result status is unconfirmed. Check your balance before retrying.") from None
+            logger.info("ai_terminal %s", json.dumps({
+                "trace": str(execution.trace), "workflow": workflow, "schema_version": result.schema_version,
+                "outcome": result.outcome, "settlement": outcome, "retries": execution.retries,
+                "fallback": execution.fallbacks, "duration_ms": int((time.monotonic()-execution.start)*1000)
+            }))
+            return result
 
 
 @app.post("/api/analyze")

@@ -1,5 +1,7 @@
 # Task 05 | Versioned AI results
 
+The [approved follow-up plan](review-plan.md) reviews commit `76ce129`. See the [remediation and merge review](remediation.md) for current evidence and the [prior verification record](follow-up.md) for the earlier offline run.
+
 Approved implementation design. See [verification and differences](handoff.md). See [baseline evidence](assessment.md), [execution plan](plan.md), [tasks](tasks.md) and [acceptance criteria](acceptance-criteria.md). This specification does not change runtime behavior.
 
 ## Scope

@@ -1,5 +1,6 @@
 """One budget and one retry owner per authenticated submission."""
 
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import BoundedSemaphore
@@ -11,12 +12,27 @@ import os
 import random
 import time
 
-from src.contracts import VERSION, AgentExecutionMetadata, StageResult, decode
+from src.contracts import (
+    VERSION,
+    AgentExecutionMetadata,
+    AnalysisCandidate,
+    DietaryConstraintResult,
+    FoodRecognitionResult,
+    RecipeResult,
+    StageResult,
+    decode,
+)
 from src.providers import Failure, configured, field, normalize, translate, transport
 
 log = logging.getLogger(__name__)
 POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ai-provider")
 SLOTS = BoundedSemaphore(4)
+STAGE_SCHEMAS = {
+    "analysis": AnalysisCandidate,
+    "recognition": FoodRecognitionResult,
+    "diet": DietaryConstraintResult,
+    "recipe": RecipeResult,
+}
 VERSIONS = {
     "recognition": "recognition.2.0",
     "analysis": "analysis.2.0",
@@ -45,15 +61,35 @@ def instructions(stage, schema):
     )
 
 
-def bounded(fn, timeout):
+@contextmanager
+def capacity():
+    """Reserve a worker before charging, including between sequential attempts."""
     if not SLOTS.acquire(blocking=False):
         raise Failure("budget")
+    pending = None
+
+    def submit(fn):
+        nonlocal pending
+        if pending is not None and not pending.done():
+            raise Failure("budget")
+        pending = POOL.submit(fn)
+        return pending
+
     try:
-        work = POOL.submit(fn)
-    except BaseException:
-        SLOTS.release()
-        raise
-    work.add_done_callback(lambda _: SLOTS.release())
+        yield submit
+    finally:
+        if pending is None:
+            SLOTS.release()
+        else:
+            # A late SDK call keeps its lease until its future is actually done.
+            pending.add_done_callback(lambda _: SLOTS.release())
+
+
+def bounded(fn, timeout, submit=None):
+    if submit is None:
+        with capacity() as lease:
+            return bounded(fn, timeout, lease)
+    work = submit(fn)
     try:
         return work.result(timeout=timeout)
     except TimeoutError:
@@ -86,13 +122,16 @@ class Execution:
         self.restricted = restricted
         self.retries = self.fallbacks = 0
         self.send = send or transport
+        self.submit = None
         self.routes = {True: configured(True)}
         if workflow == "recipe":
             self.routes[False] = configured(False)
 
     def ask(self, stage, schema, data, image=None):
-        if stage not in VERSIONS or (stage == "analysis") != (
-            self.workflow == "analysis"
+        if (
+            stage not in STAGE_SCHEMAS
+            or schema is not STAGE_SCHEMAS[stage]
+            or (stage == "analysis") != (self.workflow == "analysis")
         ):
             raise Failure("protocol")
         vision = stage in ("recognition", "analysis")
@@ -121,6 +160,7 @@ class Execution:
             self.remaining -= 1
             raw = None
             code = "internal"
+            reason = None
             try:
                 try:
                     raw = bounded(
@@ -128,6 +168,7 @@ class Execution:
                             r, system, payload, image, t
                         ),
                         seconds,
+                        self.submit,
                     )
                 except Failure:
                     raise
@@ -135,7 +176,7 @@ class Execution:
                     raise translate(error) from None
                 if self.clock() >= self.deadline:
                     raise Failure("timeout")
-                reply = normalize(raw)
+                reply = normalize(raw, route.provider)
                 if reply.kind == "calls":
                     # No V2 stage delegates execution authority to a model.
                     raise Failure("protocol")
@@ -147,11 +188,15 @@ class Execution:
                     value = schema.model_validate(obj)
                 except ValueError:
                     raise Failure("protocol") from None
+                result = StageResult[schema](stage=stage, value=value)
+                if self.clock() >= self.deadline:
+                    raise Failure("timeout")
                 code = "valid"
-                return StageResult[schema](stage=stage, value=value).value
+                return result.value
             except Failure as failure:
                 err = failure.error
                 code = err.category
+                reason = failure.reason
                 if attempt >= 3 or self.remaining <= later or not err.retryable:
                     raise
                 extra_allowed = (
@@ -188,6 +233,7 @@ class Execution:
                     outcome=code,
                 )
                 event = meta.model_dump(mode="json")
+                event["reason"] = reason
                 event["tool"] = {
                     "recognition": "ExtractIngredientsTool",
                     "analysis": "NutrientAnalysisTool",

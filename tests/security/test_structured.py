@@ -63,8 +63,14 @@ def candidate():
 @pytest.mark.parametrize(
     "mode", ["retry", "fallback", "timeout", "malformed", "refusal", "no_food"]
 )
-def test_structured_single_debit(signed_in, monkeypatch, mode):
+def test_structured_single_debit(
+    signed_in, monkeypatch, mode, caplog, postgres_cluster, billing_target
+):
     from src import execution
+    from evaluation.structured import observation
+
+    caplog.set_level("INFO", logger="src.execution")
+    caplog.set_level("INFO", logger="app")
 
     calls = []
 
@@ -102,8 +108,50 @@ def test_structured_single_debit(signed_in, monkeypatch, mode):
     assert signed_in.post("/api/analyze", json=body, headers=headers).status_code == 409
     assert signed_in.get("/api/credits").json() == {"credits": 0}
     assert len(calls) == count
+
+    def events(prefix):
+        return [
+            json.loads(r.getMessage()[len(prefix) :])
+            for r in caplog.records
+            if r.getMessage().startswith(prefix)
+        ]
+
+    (terminal,) = events("ai_terminal ")
+    row = observation(terminal, events("ai_attempt "), "mock")
+    assert len(row["attempts"]) == count
+    assert terminal["trace"] == result.json()["trace"]
+    assert terminal["settlement"] == {
+        "timeout": "timeout",
+        "refusal": "failed",
+        "malformed": "invalid",
+    }.get(mode, "success")
+    with postgres_cluster.admin(billing_target.name) as connection:
+        state = connection.execute(
+            """SELECT r.state, r.outcome, count(l.id), sum(l.delta)
+               FROM nutrition_billing.reservations r
+               JOIN nutrition_billing.ledger l ON l.owner=r.owner AND l.ref=r.ref
+               WHERE r.ref=%s AND l.kind='use' GROUP BY r.state, r.outcome""",
+            (result.json()["operation_id"],),
+        ).fetchall()
+    assert state == [("captured", terminal["settlement"], 1, -1)]
     if mode == "fallback":
         assert calls == ["llama3.2-vision", "llava"]
+
+
+def test_invalid_input_after_capture(signed_in, monkeypatch):
+    from src.crew import NourishBotAnalysisCrew, terminal
+
+    def invalid(self, inputs):
+        return terminal(self.ctx, self.ref, "INVALID_INPUT")
+
+    monkeypatch.setattr(NourishBotAnalysisCrew, "kickoff", invalid)
+    response = signed_in.post(
+        "/api/analyze", json=request_body(), headers={"Accept": MEDIA}
+    )
+    assert (
+        response.status_code == 502 and response.json()["outcome"] == "INVALID_OUTPUT"
+    )
+    assert signed_in.get("/api/credits").json() == {"credits": 0}
 
 
 def test_version_and_bad_route_precede_charge(signed_in, monkeypatch):
@@ -192,3 +240,42 @@ def test_retry_then_recipe_with_untrusted_labels(signed_in, monkeypatch):
     )
     assert calls == [True, True, False]
     assert signed_in.get("/api/credits").json() == {"credits": 0}
+
+
+def test_lost_acknowledgement_after_commit(
+    signed_in, modules, monkeypatch, postgres_cluster, billing_target, caplog
+):
+    from src import execution
+
+    calls = []
+
+    def send(*args):
+        calls.append(1)
+        return {"message": {"content": candidate()}}
+
+    monkeypatch.setattr(execution, "transport", send)
+    original = modules.credits.Credits.operate
+
+    def lose_ack(self, action, *args, **kwargs):
+        result = original(self, action, *args, **kwargs)
+        if action == "success":
+            raise ConnectionError("synthetic lost acknowledgement")
+        return result
+
+    monkeypatch.setattr(modules.credits.Credits, "operate", lose_ack)
+    body = request_body()
+    response = signed_in.post("/api/analyze", json=body)
+    assert response.status_code == 503
+    assert "unconfirmed" in response.text and "synthetic lost" not in response.text
+    assert "ai_reconciliation" in caplog.text
+    assert signed_in.post("/api/analyze", json=body).status_code == 409
+    assert calls == [1]
+    with postgres_cluster.admin(billing_target.name) as connection:
+        row = connection.execute(
+            """SELECT r.outcome, count(l.id), sum(l.delta)
+               FROM nutrition_billing.reservations r
+               JOIN nutrition_billing.ledger l ON l.owner=r.owner AND l.ref=r.ref
+               WHERE r.ref=%s AND l.kind='use' GROUP BY r.outcome""",
+            (signed_in.headers["Idempotency-Key"],),
+        ).fetchall()
+    assert row == [("success", 1, -1)]
