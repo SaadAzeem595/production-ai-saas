@@ -22,7 +22,7 @@ Preserve existing user journeys, valid Clerk account mappings, credit packs and 
 
 | Phase | Trigger and action |
 | --- | --- |
-| Before V2 writes | At a failed gate, stop the cutover, verify the two financial domains have not both written, reconcile Stripe overlap, and have the release operator resume the existing production service under its approved legacy procedure. Keep audit evidence and staging isolated. |
+| Before V2 writes | At a failed gate, stop the cutover, verify there was a single financial write authority, reconcile Stripe overlap, and have the release operator use the last tested secured revision or an informational maintenance view for affected operations. Keep audit evidence and staging isolated. |
 | After V2 writes | For failed health thresholds or any identity breach, duplicate grant, inconsistent balance, or unresolved critical payment event, stop new Checkout and spends, preserve signed-event ingestion or provider retry, and switch to a tested V2 revision that understands the live schema. If unavailable, enter maintenance with read-only status where safe. Keep PostgreSQL authoritative. |
 | Data recovery | Preserve evidence, confirm the failure boundary, restore to an isolated target first, compare the ledger to Stripe and durable requests, and replay verified missing operations idempotently. Approve the recovered totals and data-loss window before resuming writes. Financial state never rolls back by overwriting it with the pre-cutover JSON snapshot. |
 
@@ -42,3 +42,7 @@ Roles are proposed review owners. The project must assign named owners before th
 | Run model and capacity | Confirm bounded request sizes, provider timeout, queue/worker behavior and durable recovery on Azure. | Backend and release operators before M5 |
 | Azure release and authority handoff | Confirm subscription, region, registry, ingress, domains, secrets, production topology, approval chain, recovery thresholds and observation window. | Release operator and security owner before M5 go/no-go |
 | PWA stack and rollout | Keep Gradio through parity, with PWA framework, device matrix, accessibility target and supported offline scope decided from the pilot. | Frontend and product owners before M6 |
+
+## Task 02 authenticated bridge gate
+
+The [authentication runbook](../security/authentication.md) records the implemented API, Gradio shell allowlist, environment and isolated checks. Keep legacy GET Checkout and return-side credit mutation retired in every secured revision. The Task 02 Checkout and credit mutation gates permit isolated, single-worker, nonproduction tests only. Before live billing or spend, verify the Task 04 transactional controls, reconcile outstanding payments, and capture named-owner approval for the release and rollback checkpoint. If the secured bridge fails, pause the affected operations and use a secured revision or informational maintenance view.

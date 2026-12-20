@@ -1,0 +1,24 @@
+# Task 04 | Current behavior at 9135829
+
+Inspected fix/server-side-auth. This is the Task 03 working tree, not a statement about the deployed artifact. The requested develop branch was absent locally and on origin at the last check. The local Task 03 commit includes the Task 01 and 02 prerequisites. Confirm the implementation base before branching. No account files, environment secrets or external payment records are needed for this assessment.
+
+## Credit lifecycle
+
+1. ui/head_auth.html loads Clerk and controls presentation. ui/secure_browser.js calls authenticated POST /api/credits/initialize, then GET /api/credits to update both badges. server_auth.py authenticated_user and ClerkVerifier.verify establish Principal. app.py checks CREDIT_STATE_ISSUER. Its isolated write gate requires APP_ISOLATED_MODE, a test Clerk key and a separate absolute CREDIT_STATE_FILE. Task 03 adds database_lifespan but these routes still use the subject as a file key.
+2. credits_manager.py _load_db accepts a flat subject map or a users map with optional processed_sessions list. Each user record has integer credits and may include email. A missing file yields empty state. _balance rejects negative or non-integer counts. get_user_credits returns zero for an absent subject without writing. initialize_credits creates one free credit once. Both other mutators implicitly initialize absent users. An existing zero stays zero.
+3. app.py submit_analysis handles POST /api/analyze. It gates access, rate and capacity, validates the request and decodes input. analyze_food validates image dimensions and format, writes a private temporary JPEG and calls require_current_session. deduct_credit immediately spends one for either analysis or recipe. Insufficient balance gives 409. A first direct spend can create and consume the starter in one call.
+4. Workflow construction, crew().kickoff, extract_crew_output_dict and rendering follow the spend. Exceptions map to 502 inside the workflow block. Empty, invalid, failed or interrupted execution has no credit reversal. Internal retries share this debit. A second HTTP submission can spend again. Pre-spend rejection costs zero.
+5. db_lock covers each read/modify/save within one process. _save_db replaces a temporary file. Neither protects against competing processes or divergent replicas. There is no historical ledger, request identity or durable reservation.
+
+## Payment lifecycle
+
+- checkout.py Checkout.offers defines Pro USD 5 for 5 and Team USD 20 for 25. These are one-time card purchases. No subscription, invoice renewal or separate cancellation endpoint was found.
+- app.py retired_checkout rejects GET. Authenticated POST /create-checkout-session accepts plan only. Checkout.create checks the configured test account and active fixed USD one-time Price, uses quantity one, Clerk subject as client reference and issuer, source and plan metadata. The configured APP_PUBLIC_ORIGIN supplies /payment-success?session_id={CHECKOUT_SESSION_ID} and cancel path /. The random Stripe key changes per call. No durable order or Product snapshot exists.
+- GET /payment-success renders ui/success.html without granting. Its button calls POST /api/payment-return/confirm. confirm_payment runs Checkout.confirmed_credits, checks the session again and invokes add_credits_for_session. _paid_offer checks owner, issuer, source, mode, completion, paid state, currency and total. Confirmation also checks session ID and a single exact line and Price. The file stores a session ID alongside the increased balance. This suppresses sequential duplicates without proving attribution. No webhook completes a purchase when the buyer never confirms.
+- GET /api/payment-history calls Checkout.history, filtering up to 50 recent account-wide sessions. This can omit older purchases and does not demonstrate a committed grant.
+
+## Architectural differences
+
+The historical descriptions in docs/architecture/current-architecture.md, ADR 0003 and docs/security/credit-ledger-stripe-spec.md predate the secured bridge. In particular GET creation, grant-on-GET and initialization-on-read do not describe this commit. The remaining return-triggered POST write is a test-only bridge. The migration strategy's usable-result proposal conflicts with observed spend timing and the ledger specification's explicit preservation gate.
+
+database/identity.py IdentityRepository binds issuer and subject transaction-locally and maps the pair to nutrition_identity.users.id. lookup and provision open separate transactions. database/session.py Database.transaction owns commit/rollback. database/migrations/versions/0001_identity.py grants narrow identity access with row policies. Neither the existing login nor a browser-supplied identifier is authority for payment grants. The database is currently optional. A production writer, active account, data completeness and backup guarantees cannot be inferred from this checkout.

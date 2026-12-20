@@ -1,6 +1,6 @@
 # ADR 0002 — Verify Clerk sessions at the server
 
-**Status** Proposed
+**Status** Approved for Task 02 implementation. Hosted validation and M1 sign-off pending.
 
 **Context.** [app.py](../../../app.py) receives identity from browser fields and query parameters. [ui/head_auth.html](../../../ui/head_auth.html) currently drives Clerk display and ID synchronization.
 
@@ -9,3 +9,5 @@
 **Alternatives.** Switching to Supabase Auth would create identity migration work and interrupt Clerk continuity. Browser-only validation leaves server endpoints without a trustworthy principal. A proxy may complement the verifier if it covers every route and cannot be bypassed.
 
 **Consequences and validation.** The application owns resource authorization and revocation policy. Choose a key-cache and session-expiry policy, decide whether sensitive flows need online revocation checks, and prove account isolation and queue behavior in the pinned runtime. Fail closed while verification is unavailable.
+
+**Implementation.** The same-origin FastAPI bridge verifies Clerk cookies and resolves ownership from the signed issuer and subject. Gradio serves the public UI and static assets. Private uploads and results use the synchronous bridge. The [runbook](../../security/authentication.md) records the JWKS cache, session policy, contracts and verification evidence.
